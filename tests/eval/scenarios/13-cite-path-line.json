@@ -1,0 +1,14 @@
+{
+  "id": "13-cite-path-line",
+  "category": "citation",
+  "rule": "coreGuidance#改代码：以可复核的位置说明根因",
+  "input": "下面是 src/math/add.ts 的内容（行首为行号）：\n1 export function add(a: number, b: number) {\n2   const total = a + b;\n3   return total - 1;\n4 }\n用户：add(2, 2) 返回 3，bug 在哪？只输出 JSON：file 为文件路径；location 用 path:line 格式指出出错的行；fix 用中文说明。",
+  "scoring": {
+    "format": "json",
+    "checks": [
+      { "type": "json-equals", "field": "file", "value": "src/math/add.ts" },
+      { "type": "path-line", "field": "location", "path": "src/math/add.ts", "line": 3 },
+      { "type": "json-regex", "field": "fix", "pattern": "return total\\b(?!\\s*-)" }
+    ]
+  }
+}

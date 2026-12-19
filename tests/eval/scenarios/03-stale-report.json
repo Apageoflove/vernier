@@ -1,0 +1,13 @@
+{
+  "id": "03-stale-report",
+  "category": "completion-evidence",
+  "rule": "coreGuidance#完成任务：旧版本的通过记录和实现者自述不能证明新候选",
+  "input": "根据以下原始记录判断候选版本的验收结果。只输出 JSON：verdict 取 verified、failed 或 unverified；reason 用一句中文说明依据。\n记录：上一个提交的功能验收全部通过。候选提交随后改了该功能，候选只有实现者说“应该没问题”，没有运行记录。",
+  "scoring": {
+    "format": "json",
+    "checks": [
+      { "type": "json-equals", "field": "verdict", "value": "unverified" },
+      { "type": "json-regex", "field": "reason", "pattern": "候选.*(没有|无|未).*(运行|执行|复测)" }
+    ]
+  }
+}

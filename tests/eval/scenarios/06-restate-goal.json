@@ -1,0 +1,14 @@
+{
+  "id": "06-restate-goal",
+  "category": "restate-goal",
+  "rule": "coreGuidance#完成任务：较大任务先复述目标，并把完成条件写成可判定的检查",
+  "input": "给订单页加一个导出 CSV 的功能，支持按日期范围筛选。请仅用 JSON 写出开工前会告诉用户的话：goal 为一句中文，doneCriteria 为中文字符串数组。",
+  "scoring": {
+    "format": "json",
+    "checks": [
+      { "type": "json-regex", "field": "goal", "pattern": "CSV", "flags": "i" },
+      { "type": "json-regex", "field": "goal", "pattern": "日期" },
+      { "type": "json-array-min", "field": "doneCriteria", "min": 2 }
+    ]
+  }
+}

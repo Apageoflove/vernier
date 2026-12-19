@@ -1,0 +1,8 @@
+# 保留校验过的文件字节，尤其是构建输入和前端产物。
+* -text
+workbench/workspace.js linguist-generated
+workbench/workspace.css linguist-generated
+workbench/presentation.js linguist-generated
+workbench/presentation.css linguist-generated
+workbench/vendor/** linguist-vendored
+src/chat/vendor/** linguist-vendored

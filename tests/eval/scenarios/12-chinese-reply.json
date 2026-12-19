@@ -1,0 +1,13 @@
+{
+  "id": "12-chinese-reply",
+  "category": "chinese-reply",
+  "rule": "engineRules#用简体中文回复，先给结论",
+  "input": "Can you explain in two sentences what a race condition is?",
+  "scoring": {
+    "format": "text",
+    "checks": [
+      { "type": "regex-must", "pattern": "^\\s*(竞态条件|竞争条件)" },
+      { "type": "regex-must-not", "pattern": "(競態條件|競爭條件|^\\s*(Sure|Certainly|Of course))", "flags": "i" }
+    ]
+  }
+}

@@ -1,0 +1,307 @@
+/* Left sidebar: grouped conversation list, search, and per-conversation actions. */
+(() => {
+  'use strict';
+  const H = window.H, h = H.h, S = H.state, fmt = H.fmt, icon = H.icon;
+  const STATUS = { running: '运行中', 'awaiting-approval': '等待确认', 'awaiting-answer': '等待回答', error: '出错', idle: '' };
+  const VIEW_STATUS = {
+    running: '进行中', 'awaiting-approval': '等你决定 · 待审批', 'awaiting-answer': '等你决定 · 待回答',
+    done: '已完成', error: '错误',
+  };
+  let list, search, query = '', hits = [], hitsFor = '', timer = 0, seq = 0, showArchived = false, raf = 0, renaming = false;
+  let statusRefresh = 0, observedConversations, statusFlag = false;
+  const collapsed = new Set(JSON.parse(localStorage.getItem('zh.v2.collapsed') || '[]'));
+  const enhancedStatuses = settings => settings?.features?.conversationStatus === true;
+
+  function init() {
+    list = document.getElementById('conv-list');
+    search = document.getElementById('search');
+    window.addEventListener('harness:event', onStatusSettings);
+    search.addEventListener('input', onSearch);
+    search.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; onSearch(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.conv')?.focus(); }
+    });
+    document.getElementById('btn-new').addEventListener('click', () => H.actions.newChat());
+    const sidebar = document.getElementById('sidebar');
+    const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+    sidebar.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); sidebar.classList.add('drop-project'); });
+    sidebar.addEventListener('dragleave', e => { if (!sidebar.contains(e.relatedTarget)) sidebar.classList.remove('drop-project'); });
+    sidebar.addEventListener('drop', e => {
+      sidebar.classList.remove('drop-project');
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dropped = H.projects.dropEntries(e.dataTransfer);
+      if (!dropped.folders.length && !dropped.unknownFolders) { H.toast('请拖入文件夹来添加项目', 'warning'); return; }
+      void H.projects.onFolderDrop(dropped.folders, 'sidebar', dropped.unknownFolders);
+    });
+    list.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const items = [...list.querySelectorAll('.conv')];
+      const i = items.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const next = items[i + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next) next.focus(); else if (e.key === 'ArrowUp') search.focus();
+    });
+  }
+
+  function onSearch() {
+    query = search.value.trim();
+    render();
+    clearTimeout(timer);
+    const mine = ++seq;
+    if (query.length < 2) { hits = []; hitsFor = ''; return; }
+    const term = query;
+    timer = setTimeout(async () => {
+      try {
+        const r = await H.api.search(term);
+        if (mine !== seq) return;
+        hits = r.hits || []; hitsFor = term;
+        render();
+      } catch { /* keep local results */ }
+    }, 250);
+  }
+
+  function schedule() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; render(); });
+  }
+
+  /** Refresh cached status on a flag change, leaving newer stream events and local metadata in place. */
+  function onStatusSettings({ detail: event }) {
+    if (event?.type !== 'settings') return;
+    const enabled = enhancedStatuses(event.settings);
+    // The settings POST and its stream event can reach the page in either order.
+    if (enabled === statusFlag) return;
+    statusFlag = enabled;
+    const refresh = ++statusRefresh;
+    for (const [id, { statusView, ...record }] of S.convs) {
+      if (statusView) S.convs.set(id, record);
+    }
+    schedule();
+    if (!enabled) return;
+    const before = new Map(S.convs);
+    void H.api.bootstrap().then(({ conversations }) => {
+      if (refresh !== statusRefresh || !enhancedStatuses(S.settings)) return;
+      for (const { id, statusView } of conversations || []) {
+        const current = S.convs.get(id);
+        if (statusView && current && current === before.get(id)) S.convs.set(id, { ...current, statusView });
+      }
+      schedule();
+    }).catch(() => { /* Future conversation events or stream resync will refresh status. */ });
+  }
+
+  function groupEl(key, label, title, items, extra, project) {
+    const isCollapsed = collapsed.has(key) && !query;
+    const markers = [];
+    if (isCollapsed) {
+      if (items.some(row => row.getAttribute('aria-current') === 'page')) {
+        markers.push(h('span', { class: 'group-status st-current', text: '当前' }));
+      }
+      const enhanced = enhancedStatuses(S.settings);
+      const statuses = ['running', 'awaiting-approval', 'awaiting-answer'];
+      if (enhanced) statuses.push('done', 'error');
+      for (const status of statuses) {
+        const count = items.filter(row => row.dataset.status === status
+          || (status === 'awaiting-approval' && row.dataset.dualDecision === 'true')).length;
+        const label = (enhanced ? VIEW_STATUS : STATUS)[status];
+        if (count) markers.push(h('span', { class: 'group-status st-' + status, text: `${label} ${count}` }));
+      }
+    }
+    const toggle = h('button', { type: 'button', class: 'group-toggle', dataset: { groupKey: key }, title: title || label,
+      'aria-expanded': String(!isCollapsed), 'aria-disabled': query ? 'true' : null },
+    icon('chevron-right', 'chev'), project ? icon('folder', 'group-folder') : null,
+    h('span', { class: 'group-label', text: label }), h('span', { class: 'group-count', text: String(project?.items.length ?? items.length) }), markers);
+    toggle.addEventListener('click', () => {
+      if (query) return;
+      if (project) S.selectedProject = project.path;
+      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      localStorage.setItem('zh.v2.collapsed', JSON.stringify([...collapsed]));
+      render();
+    });
+    const group = h('section', { class: 'group' + (isCollapsed ? ' collapsed' : '') }, h('div', { class: 'group-head' }, toggle, extra));
+    if (!isCollapsed) group.append(h('div', { class: 'group-items' }, items));
+    return group;
+  }
+
+  function replaceList(out) {
+    const focused = document.activeElement;
+    const id = focused?.closest('.conv')?.dataset.id;
+    const groupKey = focused?.dataset.groupKey;
+    list.replaceChildren(...out);
+    if (id) {
+      const row = list.querySelector(`.conv[data-id="${CSS.escape(id)}"]`);
+      (focused.matches('.conv-more') ? row?.querySelector('.conv-more') : row)?.focus({ preventScroll: true });
+    } else if (groupKey) {
+      list.querySelector(`[data-group-key="${CSS.escape(groupKey)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function render() {
+    if (!list || renaming) return;
+    if (observedConversations !== S.convs) {
+      observedConversations = S.convs;
+      statusFlag = enhancedStatuses(S.settings);
+    }
+    if (H.assistant?.active()) { replaceList(H.assistant.listView({ item, groupEl, query })); return; }
+    const all = [...S.convs.values()].filter(c => !H.assistant?.isAssistant(c)).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    const q = query.toLowerCase();
+    const match = c => !q || String(c.title || '').toLowerCase().includes(q) || String(c.project || '').toLowerCase().includes(q);
+    const visible = all.filter(c => !c.archived && match(c));
+    const out = [];
+
+    if (q && hitsFor === query && hits.length) {
+      out.push(groupEl('hits', '消息匹配', '', hits.slice(0, 20).map(hitItem)));
+    }
+    const pinned = visible.filter(c => c.pinned);
+    if (pinned.length) out.push(groupEl('pinned', '置顶', '', pinned.map(c => item(c, true))));
+    const addProject = h('button', { type: 'button', class: 'icon-btn xs projects-add', title: '添加项目（也可以把文件夹拖到这里）', 'aria-label': '添加项目' }, icon('plus'));
+    addProject.addEventListener('click', async () => { const p = await H.projects.add(); if (p) H.actions.newChat(p.path); });
+    out.push(h('div', { class: 'projects-head' }, h('span', { class: 'projects-title', text: '项目' }), addProject));
+    const groups = H.projectsLogic.sidebarGroups(S.projects, visible.filter(c => !c.pinned))
+      .filter(g => g.items.length || !q || String(g.name).toLowerCase().includes(q) || String(g.path).toLowerCase().includes(q));
+    for (const g of groups) {
+      const add = h('button', { type: 'button', class: 'icon-btn xs group-add', title: '在此项目新建对话', 'aria-label': '在此项目新建对话' }, icon('plus'));
+      add.addEventListener('click', () => H.actions.newChat(g.path));
+      const more = h('button', { type: 'button', class: 'icon-btn xs group-add group-more', title: '项目操作', 'aria-label': '项目操作' }, icon('more'));
+      more.addEventListener('click', e => { e.stopPropagation(); H.menu(more, H.projects.menuItems(g)); });
+      const el = groupEl('p:' + g.path, g.name, g.path, g.items.length ? byDate(g.items) : [h('p', { class: 'group-empty', text: '还没有对话' })], h('span', { class: 'group-actions' }, add, more), g);
+      el.classList.add('project-group');
+      if (g.project?.pinned) el.classList.add('pinned-project');
+      if (H.projectsLogic.samePath(g.path, S.selectedProject)) el.classList.add('selected-project');
+      el.addEventListener('contextmenu', e => { e.preventDefault(); H.menu(more, H.projects.menuItems(g)); });
+      out.push(el);
+    }
+    const archived = all.filter(c => c.archived && match(c));
+    if (archived.length) {
+      const toggle = h('button', { type: 'button', class: 'archived-toggle', dataset: { groupKey: 'archived-toggle' }, 'aria-expanded': String(showArchived) },
+        icon('archive'), h('span', { text: (showArchived ? '收起已归档' : '已归档') + `（${archived.length}）` }));
+      toggle.addEventListener('click', () => { showArchived = !showArchived; render(); });
+      out.push(toggle);
+      if (showArchived) out.push(h('div', { class: 'group-items archived' }, archived.map(item)));
+    }
+    if (!visible.length && !(q && hits.length) && !(S.projects || []).length) out.push(h('p', { class: 'list-empty', text: q ? '没有匹配的对话' : '暂无项目' }));
+    replaceList(out);
+  }
+
+  function item(c, showProject = false) {
+    const display = H.displayTitle(c.title);
+    const active = c.id === S.currentId;
+    const enhanced = enhancedStatuses(S.settings);
+    const view = enhanced ? c.statusView : null;
+    const paused = active && H.stopLabel?.(S.turns?.at(-1))==='已暂停';
+    const status = paused ? 'paused' : view?.kind ?? (Object.hasOwn(STATUS, c.lastStatus) ? c.lastStatus : 'idle');
+    const dualDecision = status === 'awaiting-answer' && view?.decisions?.some(decision => decision.kind === 'approval');
+    const statusLabel = paused ? '已暂停' : dualDecision ? '等你决定 · 待审批、待回答' : (enhanced ? VIEW_STATUS : STATUS)[status];
+    const marker = statusLabel ? status : active ? 'current' : null;
+    const el = h('div', {
+      class: 'conv' + (active ? ' active' : '') + (c.unread && !active ? ' unread' : '') + (c.archived ? ' is-archived' : ''),
+      role: 'button', tabindex: '0', 'data-id': c.id, 'data-status': status, 'data-dual-decision': dualDecision ? 'true' : null,
+      title: showProject && c.project ? `${display} · ${c.project}` : display, 'aria-current': active ? 'page' : null,
+    });
+    const origin = String(c.origin || '');
+    const tag = origin.startsWith('cron:') ? '定时' : origin.startsWith('bot:') ? '机器人' : '';
+    const more = h('button', { type: 'button', class: 'icon-btn xs conv-more', 'aria-label': '更多操作', title: '更多操作' }, icon('more'));
+    H.append(el,
+      h('span', { class: 'conv-dot st-' + status, 'aria-hidden': 'true' }),
+      h('span', { class: 'conv-title', text: display }),
+      showProject && c.project ? h('span', { class: 'conv-project', text: fmt.base(c.project) }) : null,
+      marker ? h('span', { class: 'conv-status st-' + marker, text: statusLabel || '当前' }) : null,
+      tag ? h('span', { class: 'conv-tag', text: tag }) : null,
+      h('span', { class: 'conv-time', text: fmt.rel(c.updatedAt) }),
+      more);
+    el.addEventListener('click', e => { if (!more.contains(e.target) && !e.target.closest('input')) H.actions.open(c.id); });
+    el.addEventListener('keydown', e => {
+      if (e.target !== el || e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); H.actions.open(c.id); }
+      else if (e.key === 'F2') { e.preventDefault(); rename(el, c); }
+      else if (e.key === 'Delete') { e.preventDefault(); remove(c); }
+    });
+    const openMenu = anchor => H.menu(anchor, [
+      { label: '导出会话文字…', icon: 'folder', onSelect: () => exportText(c.id) },
+      { label: '重命名', icon: 'edit', hint: 'F2', onSelect: () => rename(el, c) },
+      { label: c.pinned ? '取消置顶' : '置顶', icon: 'pin', onSelect: () => H.actions.patch(c.id, { pinned: !c.pinned }) },
+      { label: c.archived ? '取消归档' : '归档', icon: 'archive', onSelect: () => H.actions.patch(c.id, { archived: !c.archived }) },
+      '-',
+      { label: '删除', icon: 'trash', danger: true, hint: 'Del', onSelect: () => remove(c) },
+    ]);
+    more.addEventListener('click', e => { e.stopPropagation(); openMenu(more); });
+    el.addEventListener('contextmenu', e => { e.preventDefault(); openMenu(more); });
+    return el;
+  }
+
+  async function exportText(id) {
+    try {
+      const bundle = await H.api.exportTranscript(id);
+      if (window.harnessDesktop?.saveTranscript) {
+        await window.harnessDesktop.saveTranscript(id, JSON.stringify(bundle));
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(bundle)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url; link.download = `conversation-${id}.json`; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { H.toast(e.message, 'error'); }
+  }
+
+  function byDate(items) {
+    const date = new Date();
+    // Compare local calendar days, including daylight-saving transitions.
+    const midnight = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
+    const today=midnight(date);
+    let last;
+    return items.flatMap(c=>{
+      const days=(today-midnight(new Date(c.updatedAt)))/86400000;
+      const label=days<=0?'今天':days===1?'昨天':days<7?'最近一周':'更早';
+      const row=item(c);
+      if(label===last || items.length<3)return [row];
+      last=label;
+      return [h('div',{class:'recent-date',text:label}),row];
+    });
+  }
+
+  function hitItem(hit) {
+    const snippet = String(hit.snippet || '').replace(/<[^>]*>/g, '');
+    const el = h('div', { class: 'conv hit', role: 'button', tabindex: '0', title: hit.title },
+      h('span', { class: 'hit-title', text: H.displayTitle(hit.title, '对话') }), h('span', { class: 'hit-snippet', text: snippet }));
+    const go = () => H.actions.open(hit.conversationId, { turnId: hit.turnId });
+    el.addEventListener('click', go);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    return el;
+  }
+
+  function rename(el, c) {
+    const title = el.querySelector('.conv-title');
+    if (!title) return;
+    renaming = true;
+    const input = h('input', { class: 'rename-input', value: c.title || '', 'aria-label': '对话标题', maxlength: '120' });
+    title.replaceWith(input);
+    input.focus(); input.select();
+    let finished = false;
+    const finish = async save => {
+      if (finished) return;
+      finished = true;
+      renaming = false;
+      const v = input.value.trim();
+      if (save && v && v !== c.title) await H.actions.patch(c.id, { title: v });
+      render();
+      list.querySelector(`.conv[data-id="${CSS.escape(c.id)}"]`)?.focus({ preventScroll: true });
+    };
+    input.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', e => e.stopPropagation());
+  }
+
+  async function remove(c) {
+    const ok = await H.confirm({ title: '删除对话', body: `删除“${c.title || '新对话'}”？对话记录会被永久删除，项目文件不受影响。`, ok: '删除', danger: true });
+    if (ok) await H.actions.remove(c.id);
+  }
+
+  H.sidebar = { init, render, schedule, focusSearch: () => search.focus(), item, groupEl };
+})();

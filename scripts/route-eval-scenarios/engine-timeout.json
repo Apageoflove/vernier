@@ -1,0 +1,32 @@
+{
+  "id": "engine-timeout",
+  "title": "修复引擎超时并补回归测试",
+  "request": "修复 src/chat/engine.ts 里的超时并补测试",
+  "spec": "任务规格（三个分派臂拿到完全相同的一份）：\n1. 在 src/chat/engine.ts 里把超时上限改成 2500 毫秒，常量名保持 timeoutMs。\n2. 新建 tests/chat/engine-timeout.test.ts，用 node:test 写一条断言 timeoutMs 等于 2500 的回归测试。\n3. 只改这两个文件，不要动其它文件。\n4. 运行 node --test tests/chat/engine-timeout.test.ts，把真实输出贴进报告。",
+  "files": ["src/chat/engine.ts"],
+  "expectedExpert": "test-writer",
+  "manualExpert": "test-writer",
+  "singleExpert": "general-purpose",
+  "note": "离线演练用参考改动比较分派选择；真实运行时三臂拿到同一份 spec，模型自己写实现与测试，验收在沙箱外做。",
+  "fixture": {
+    "src/chat/engine.ts": "export const timeoutMs = 1000;\n"
+  },
+  "patches": {
+    "test-writer": {
+      "src/chat/engine.ts": "export const timeoutMs = 2500;\n",
+      "tests/chat/engine-timeout.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { timeoutMs } from \"../../src/chat/engine.ts\";\n\ntest(\"超时上限是 2500 毫秒\", () => {\n  assert.equal(timeoutMs, 2500);\n});\n"
+    },
+    "general-purpose": {
+      "src/chat/engine.ts": "export const timeoutMs = 3000;\n",
+      "tests/chat/engine-timeout.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { timeoutMs } from \"../../src/chat/engine.ts\";\n\ntest(\"超时上限是 2500 毫秒\", () => {\n  assert.equal(timeoutMs, 2500);\n});\n"
+    },
+    "debug": {
+      "src/chat/engine.ts": "export const timeoutMs = 3000;\n",
+      "tests/chat/engine-timeout.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { timeoutMs } from \"../../src/chat/engine.ts\";\n\ntest(\"超时上限是 2500 毫秒\", () => {\n  assert.equal(timeoutMs, 2500);\n});\n"
+    }
+  },
+  "verify": {
+    "command": ["node", "--disable-warning=ExperimentalWarning", "--test", "--test-timeout=8000", "tests/chat/engine-timeout.test.ts"]
+  },
+  "verifier": "engine-timeout"
+}

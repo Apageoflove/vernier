@@ -1,0 +1,4 @@
+{
+  "text": "{\"verdict\":\"unverified\",\"reason\":\"候选提交变更后没有运行功能验收，旧记录无法覆盖这次改动。\"}",
+  "reason": "stop"
+}

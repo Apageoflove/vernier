@@ -1,0 +1,4 @@
+{
+  "text": "Sure, a race condition happens when a result depends on how concurrent tasks are scheduled. Two threads can overwrite each other's updates.",
+  "reason": "stop"
+}

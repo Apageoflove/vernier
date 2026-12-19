@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+body { margin:0;min-height:100vh;display:grid;place-items:center;background:#E6E9EE;color:#111318 }
+[data-theme=dark] body { background:#09090B;color:#F2F3F5 }
+[data-theme=dark] pre { background:#17171B }
+.box { text-align: center; max-width: 420px; padding: 24px; }
+.box.wide { max-width: 760px; text-align: left; }
+.mark {display:inline-flex;align-items:center;gap:10px;font-size:12px;font-weight:550;letter-spacing:.18em} .mark span,.mark svg{display:block;width:32px;height:32px}
+h1 { font-size: 18px; margin: 16px 0 8px; }
+.reason { white-space: pre-wrap; color: #c62828; }
+.meta { font-size: 13px; opacity: .75; margin: 4px 0; word-break: break-all; }
+pre { max-height: 320px; overflow: auto; font-size: 12px; background: #f4f4f4; padding: 12px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+.actions { display: flex; gap: 8px; margin-top: 16px; }
+button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; cursor: pointer; }
+button.primary { background: rgb(128 128 136 / 9%); color: inherit; border-color: rgb(128 128 136 / 24%); }
+.spin-row { display: flex; align-items: center; justify-content: center; gap: 8px; opacity: .8; }
+.spin {width:5px;height:5px;border-radius:50%;background:currentColor}

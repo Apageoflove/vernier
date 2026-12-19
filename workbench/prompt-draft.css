@@ -1,0 +1,22 @@
+/* Keep the draft organizer readable and scrollable within the viewport. */
+.prompt-draft-dialog {
+  box-sizing: border-box;
+  width: min(540px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.prompt-draft-dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.prompt-draft-dialog .modal-actions { flex-wrap: wrap; }
+.prompt-draft-dialog .prompt-draft-assumptions {
+  min-inline-size: 0;
+  margin-inline: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.prompt-draft-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.prompt-draft-add .input { flex: 1 1 160px; min-inline-size: 0; width: auto; }
+.prompt-draft-option { display: flex; align-items: baseline; gap: 8px; margin-block-start: 6px; overflow-wrap: anywhere; }
+.prompt-draft-option input { flex: none; }
+.prompt-draft-notice:not(:empty) { margin-block-end: 12px; }

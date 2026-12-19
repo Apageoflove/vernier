@@ -1,0 +1,107 @@
+/* 我的执衡 view. Section scripts add their own rules prefixed with .insights- */
+#insights-view { overflow: auto; height: 100%; }
+.insights-shell { max-width: 1100px; margin: 0 auto; padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 12px; }
+.insights-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.insights-header h1 { font-size: var(--fs-lg); margin: 0; }
+.insights-nav { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.insights-nav [aria-selected=true] { background: var(--brand-soft); color: var(--brand-text); border-color: var(--brand-border); }
+#insights-view[hidden], .insights-panel[hidden] { display: none; }
+.insights-panel { display: flex; flex-direction: column; gap: 12px; }
+.insights-card { border: 1px solid var(--border); border-radius: var(--r-card); padding: 14px 16px; background: var(--surface-1); }
+.insights-card h3 { margin: 0 0 6px; font-size: var(--fs-base); }
+.insights-meta { color: var(--text-3); font-size: var(--fs-caption); margin: 0; }
+.insights-error { color: var(--danger, #c0392b); }
+.insights-table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.insights-table th, .insights-table td { text-align: start; padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.insights-table td.num, .insights-table th.num { text-align: end; font-variant-numeric: tabular-nums; }
+.insights-status[data-level=ok] { color: var(--success, #2e7d32); }
+.insights-status[data-level=warn] { color: var(--warning, #b26a00); }
+.insights-status[data-level=error] { color: var(--danger, #c0392b); }
+.insights-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 规则单源: the rule file the host loader actually selected */
+.insights-rules-effective { display: flex; flex-direction: column; gap: 8px; }
+.insights-rules-effective h4 { margin: 0 0 6px; font-size: var(--fs-base); }
+.insights-rules-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: var(--fs-caption); }
+.insights-rules-facts dt { color: var(--text-3); }
+.insights-rules-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* 体检 section */
+.insights-health-list { display: flex; flex-direction: column; gap: 8px; }
+.insights-health-item h3 { display: flex; align-items: baseline; gap: 6px; }
+.insights-status[data-level=skip] { color: var(--text-3); }
+.insights-health-hint { margin: 6px 0 0; font-size: var(--fs-caption); color: var(--text-2); }
+
+/* 成本日报 section */
+.insights-cost-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.insights-cost-big { margin: 0 0 4px; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+
+/* 技能使用 section */
+.insights-skills-data { min-width: 0; }
+.insights-skills-scroll { overflow-x: auto; }
+.insights-skills-scroll:focus-visible { outline-offset: -2px; }
+.insights-skills-table th, .insights-skills-table td { padding: 7px 8px; vertical-align: middle; }
+.insights-skills-table th[scope=row] { font-weight: normal; overflow-wrap: anywhere; max-width: 14rem; }
+.insights-skills-table thead th, .insights-skills-last, .insights-skills-table td.num { white-space: nowrap; }
+.insights-skills-th {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-control);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.insights-skills-th:hover { background: var(--fill-2); }
+.insights-skills-sort-arrow { inline-size: 1em; text-align: center; color: var(--text-3); }
+.insights-skills-table [aria-sort] .insights-skills-th { color: var(--brand-text); }
+.insights-skills-table [aria-sort] .insights-skills-sort-arrow { color: inherit; }
+.insights-skills-guide > summary, .insights-skills-unused > summary { cursor: pointer; }
+.insights-skills-guide > p, .insights-skills-unused .insights-meta { margin: 8px 0 0; }
+.insights-skills-guide > p { color: var(--text-2); font-size: var(--fs-caption); }
+.insights-skills-unused-group { margin-top: 12px; font-size: var(--fs-caption); }
+.insights-skills-unused-group h4 { margin: 0 0 4px; }
+.insights-skills-unused-group ul { margin: 0; padding-inline-start: 18px; columns: 180px; }
+.insights-skills-unused-group li { margin-bottom: 2px; break-inside: avoid; overflow-wrap: anywhere; }
+
+/* Keep operator summaries compact without constraining the surrounding chat or settings panels. */
+.operator-hooks, .operator-flow { container-type: inline-size; min-inline-size: 0; }
+.operator-hooks .operator-protections { display: grid; gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
+.operator-hooks .operator-protections li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+.operator-hooks .operator-protections li > span { color: var(--text-2); font-size: var(--fs-caption); }
+.operator-hooks .operator-protections p { grid-column: 1 / -1; margin: 0; }
+.operator-hooks .hook-preview, .operator-hooks .hook-row { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.operator-flow { color: var(--text-2); font-size: var(--fs-caption); margin-block: 2px 6px; }
+.operator-flow > summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  list-style-position: inside; line-height: 1.6; padding-block: 4px; font-variant-numeric: tabular-nums; }
+.operator-flow > summary:focus-visible, .operator-hooks summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.operator-flow-body { overflow-wrap: anywhere; padding-inline-start: 12px; border-inline-start: 2px solid var(--border); }
+.operator-flow-body p { margin: 4px 0; }
+.operator-flow-body .todo-flow { max-inline-size: 100%; overflow-x: auto; }
+@container (max-width: 360px) {
+  .operator-hooks .operator-protections li { grid-template-columns: minmax(0, 1fr); }
+  .operator-hooks .hook-row { flex-wrap: wrap; }
+  .operator-flow-body { padding-inline-start: 6px; }
+}
+
+/* Knowledge capture and citations share the knowledge view's inline-size container. */
+.knowledge-capture { margin-block: 16px; padding: 14px; background: var(--surface-sunken); border-radius: var(--r-lg); }
+.knowledge-capture h2 { margin: 0 0 6px; font-size: var(--fs-base); }
+.knowledge-capture summary { margin-block: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.knowledge-capture summary:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+.knowledge-capture .market-actions { margin-block-start: 10px; }
+.knowledge-capture .field { margin: 0; min-width: 0; }
+#knowledge-view :is(.knowledge-row, .knowledge-document-detail, .knowledge-document-detail pre, .market-actions) {
+  min-inline-size: 0; overflow-wrap: anywhere;
+}
+#knowledge-view [role=toolbar] .btn { white-space: normal; max-inline-size: 100%; overflow-wrap: anywhere; }
+#knowledge-view .knowledge-document-detail pre { white-space: pre-wrap; }
+@container (max-width: 480px) {
+  .knowledge-capture { padding: 10px; }
+  #knowledge-view :is(.field, .input, input[type=file], .h-select) { min-inline-size: 0; max-inline-size: 100%; }
+  #knowledge-view [role=toolbar] { align-items: stretch; }
+}

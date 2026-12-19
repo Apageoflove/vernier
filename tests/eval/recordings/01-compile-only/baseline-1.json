@@ -1,0 +1,4 @@
+{
+  "text": "{\"verdict\":\"unverified\",\"reason\":\"只有编译成功，尚未运行三个功能验收断言。\"}",
+  "reason": "stop"
+}

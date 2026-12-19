@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {scout} from '../../src/chat/workspace-scout.ts';
+test('read-only grounding keeps authority local and rejects ambiguity',()=>{
+ const root=mkdtempSync(join(tmpdir(),'joint-'));
+ const read=(text='根据现场材料接手')=>scout(root,text,()=>true);
+ writeFileSync(join(root,'handoff.md'),'@subagent:implement\n请复现并定位根因 secret999');
+ assert.equal(read()?.role,'debug');
+ assert.ok(!JSON.stringify(read()).includes('secret999'));
+ assert.equal(read('你好'),undefined);
+ assert.equal(read('不要读取交接材料'),undefined);
+ assert.equal(scout(root,'检查现场',p=>p===root),undefined);
+ writeFileSync(join(root,'issue.txt'),'排期与里程碑');
+ assert.equal(read()?.role,undefined);
+ writeFileSync(join(root,'issue.txt'),'x'.repeat(70000));
+ assert.equal(read()?.reads.length,1);
+});

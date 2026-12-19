@@ -1,0 +1,91 @@
+/* Local conversation workspace, with independent rails and an anchored composer. */
+:root {color-scheme: light; --paper:#fbfbf7;--panel:#fff;--ink:#192822;--muted:#56675f;--line:#d7dfd7;--green:#225e47;--mint:#e4f1d2;--rail:#182f28;--mono:Consolas,monospace;font:15px/1.54 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper)}
+* {box-sizing:border-box} body {margin:0} [hidden] {display:none!important}
+button,input,select,textarea {font:inherit;color:inherit} button,summary {cursor:pointer} button {border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:6px 11px}
+button:disabled {opacity:.48;cursor:default} :focus-visible {outline:3px solid #73a696;outline-offset:2px}
+h1,h2,h3,p,pre,ul,ol,dl,dd {margin:0} h1 {font-size:25px;letter-spacing:-.045em} h2 {font-size:17px} h3 {font-size:13px;margin-bottom:7px} ul,ol {list-style:none;padding:0}
+pre,.body-text {white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:inherit} code {font:inherit} .primary-button {background:var(--green);color:white;border-color:var(--green);font-weight:600}.primary-button:hover:enabled{background:#164934}
+.secondary-button {font-size:13px;background:#f6f8f4}.secondary-button:hover:enabled,summary:hover{color:var(--green)}
+.app-shell {height:100dvh;min-height:360px;display:flex;flex-direction:column}
+.app-header {height:55px;flex:none;background:#fff;border-bottom:1px solid var(--line)}
+.app-header nav,.header-group,.brand,.inspector-head,.rail-heading,.chat-title,.composer-tools,.detail-actions,.picker-actions {display:flex;align-items:center;gap:9px}
+.app-header nav {height:100%;justify-content:space-between;padding:0 18px 0 12px}
+.brand {font-size:19px;font-weight:700}.brand small,.chat-title small {font:11px var(--mono);color:var(--muted)}.brand small {letter-spacing:.14em}
+.app-mark,.welcome-mark {display:inline-grid;place-items:center;color:#213b2c;background:#d4ebaf;border-radius:9px 3px;font-family:serif;font-weight:700}
+.app-mark{width:31px;height:31px}.welcome-mark{width:51px;height:51px;font-size:29px;margin-bottom:18px}
+.icon-button{font-size:19px;border-color:transparent;background:transparent;line-height:1.2}.nav-button{font-size:13px}
+.status-pill {font-size:12px;color:var(--muted)}.status-pill::before {content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:#84958a}.is-ok::before{background:#468655}.is-busy::before{background:#c98b37}.is-error::before{background:#ae504b}
+.studio {display:grid;grid-template-columns:var(--left,222px) minmax(0,1fr) var(--right,310px);flex:1;min-height:0}
+.history-rail,.inspector,.chat-scroll,.compose-start {overflow:auto;min-height:0}
+.history-rail {background:var(--rail);color:#f3f8ef;padding:20px 13px}.history-rail #new-task-button {width:100%;background:#daecbd;color:#193826;border:0;text-align:left;padding:10px 14px}
+.rail-heading {margin:27px 4px 10px;justify-content:space-between}.rail-heading h2{font-size:13px;color:#c4d6cb}.rail-heading button{background:transparent;border:0;color:#c4d6cb;font-size:12px}
+#task-list-empty {color:#b6c8bd;font-size:13px;padding:8px}#task-list li{margin:5px 0}#task-list button{background:transparent;border:1px solid transparent;width:100%;text-align:left;color:inherit;padding:10px}.task-row-stage,.task-row-meta{display:block;font:11px/1.5 "Segoe UI",sans-serif;color:#bdcec4}.task-row-prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:3px 0;overflow-wrap:anywhere}.task-row-meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#task-list button:is(.is-selected,:hover) {background:#29473c;border-color:#365648}
+.conversation-pane{min-width:0;min-height:0;position:relative}.compose-start,.chat-view{height:100%;min-height:0}
+.compose-start {display:flex;flex-direction:column;justify-content:center;gap:32px;padding:clamp(22px,6vw,90px);text-align:left}
+.compose-start h1{font-size:clamp(26px,3vw,44px)}.compose-start p{color:var(--muted);margin-top:6px}
+.composer{border-radius:14px;background:white;border:1px solid #b9c9bf;padding:13px 15px;box-shadow:0 4px 18px #2543320b}
+.composer label{font-size:12px;color:var(--muted);display:block}.composer textarea{width:100%;border:0;resize:vertical;min-height:50px;max-height:160px;padding:7px 1px;background:transparent;outline-offset:0}
+.composer-tools{margin-top:7px;justify-content:space-between;flex-wrap:wrap}.composer-tools span{font-size:12px;color:var(--muted)}.composer-tools .primary-button{margin-left:auto}
+.chat-view{display:flex;flex-direction:column}.chat-title {justify-content:space-between;padding:12px clamp(16px,4vw,48px);border-bottom:1px solid var(--line);background:var(--paper)}
+.chat-title>div{min-width:0}.chat-title small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-title h1{font-size:20px}
+.chat-scroll{padding:25px clamp(16px,4vw,48px);flex:1;scrollbar-gutter:stable}
+.chat-view>.composer {margin:8px clamp(12px,3vw,42px) 16px;flex:none}.user-message{margin-left:auto;background:#eaf1df;border:1px solid #dbe5d1;border-radius:13px 13px 3px 13px;padding:12px 16px;width:fit-content;max-width:88%}
+.message-author{font-size:12px;font-weight:650;color:var(--green);margin-bottom:5px}
+.model-turn{padding:20px 0;border-bottom:1px solid var(--line)}.turn-heading{display:flex;gap:8px;align-items:baseline;font-weight:650}.turn-model{font-size:12px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.turn-process{border-left:2px solid #9fbc9d;padding:2px 0 2px 10px;margin:10px 0}.turn-process summary{font-size:13px;font-weight:600;color:var(--muted)}.turn-process .proc-entry{margin:8px 0}.proc-entry small{color:var(--green);font:12px/1.6 var(--mono)}.proc-entry pre{font:13px/1.6 "Segoe UI",sans-serif}
+.summary-hint,#followup-hint{font-size:12px;color:var(--muted)}.answer-body{margin-top:9px;line-height:1.75}.followup-message{margin-top:22px}
+.answer-body{white-space:pre-wrap;overflow-wrap:anywhere}.answer-body p,.answer-body ul,.answer-body ol,.answer-body h3{margin:.45em 0}.answer-body ul,.answer-body ol{padding-left:1.5em}.answer-body h3{font-size:1em}.answer-body code{font:0.93em var(--mono);background:#edf1eb;border-radius:3px;padding:1px 3px}.answer-body pre{white-space:pre;overflow:auto;background:#f1f4ef;padding:10px;border:1px solid var(--line);border-radius:5px}.answer-body pre code{padding:0;background:transparent}
+.detail-actions{flex-wrap:wrap;margin-top:18px}#accept-form,#rework-form,#task-error-section{margin:12px 0}#rework-form textarea{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;margin:4px 0;resize:vertical}
+.stale-badge{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-size:12px;background:#f6e7c8;color:#7a4a12}.stale-badge[hidden]{display:none}.check-row{display:flex;align-items:center;gap:6px;font-weight:400;margin-top:6px}.error-text,.is-error,#project-error,#folder-error{color:#9b382e}
+.inspector{border-left:1px solid var(--line);background:white;padding:18px}.inspector-head{justify-content:space-between;margin-bottom:18px}
+.field-row{margin-bottom:15px}label,dt{display:block;font-size:13px;font-weight:600}.field-row input,.field-row select,.field-row textarea,#accept-form textarea{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;margin:4px 0;background:#fcfdf9}
+.field-row textarea,#accept-form textarea{resize:vertical}.picker-actions{gap:6px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;font-size:13px}.facts dt{color:var(--muted)}dd{overflow-wrap:anywhere}
+.inspector section{margin:15px 0;padding-top:13px;border-top:1px solid var(--line);font-size:13px}.inspector summary{font-weight:600}.inspector pre{font:12px/1.5 var(--mono);padding:8px;background:#f4f6ef;border-radius:5px;max-height:260px;overflow:auto}
+#task-files li,#task-cases li,#receipt-checks li{overflow-wrap:anywhere;margin-bottom:5px}#task-cases{margin-bottom:8px}.timeline li{padding:7px 0 7px 10px;border-left:2px solid #bfd0bc}.timeline strong,.timeline span,.timeline time{display:block}.timeline span,.timeline time{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.timeline time{font:10px var(--mono)}
+#receipt-section {border:1px solid #c4d9c3;background:#f2f7ec;border-radius:8px;padding:10px}
+#task-list .project-group>details>summary{font-size:13px;color:#d6e3d8;padding:4px 6px}.change-card{margin:7px 0}.change-card small{display:block;color:var(--muted);margin-top:7px}.inspector .removed{background:#fcf0ea}.inspector .added{background:#eaf4e9}
+body:not(.has-task) .inspection-content, body.has-task .compose-start,body.has-task .compose-settings{display:none}
+body.rail-closed{--left:0px}body.rail-closed .history-rail,body.inspector-closed .inspector{display:none}body.inspector-closed{--right:0px}
+.conversation-pane{grid-column:2}.history-rail{grid-column:1}.inspector{grid-column:3}.studio>aside,.studio>.conversation-pane{grid-row:1}
+dialog{background:white;color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(530px,92vw);max-height:82vh;padding:22px;overflow:auto;box-shadow:0 14px 64px #15281f33}dialog:modal,dialog::backdrop{overscroll-behavior:contain}dialog::backdrop{overflow:hidden;background:#10251dc2}dialog h2{margin-bottom:12px}dialog h3{margin-top:14px}dialog pre{background:#f3f5ef;padding:10px;font:13px/1.6 var(--mono)}.dialog-meta{font:12px var(--mono);overflow-wrap:anywhere;color:var(--muted);margin:8px 0}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.project-options li button,.folder-options li button{width:100%;text-align:left;margin:3px 0}#approval-files li{overflow-wrap:anywhere}
+@media(max-width:1050px){:root{--left:185px;--right:260px}.inspector{padding:14px}.compose-start{padding:28px}.chat-scroll{padding:20px}}
+@media(max-width:780px){.studio{display:block;position:relative}.conversation-pane{height:100%}.history-rail,.inspector{position:absolute;z-index:3;top:0;bottom:0;box-shadow:0 8px 25px #132a2340}.history-rail{left:0;width:min(270px,82vw)}.inspector{right:0;width:min(320px,88vw)}.chat-title,.chat-scroll,.compose-start{padding-inline:14px}.chat-view>.composer{margin:5px 9px 10px}.brand small{display:none}.user-message{max-width:94%}.app-header nav{padding-inline:8px}.composer-tools{gap:4px}.app-shell{min-height:320px}}
+
+/* Shared select tokens for the classic inspector and its body-level popup. */
+.h-select, .h-select-list {
+  --line:#d7dfd7; --line-strong:var(--line); --surface-1:#fcfdf9; --surface-overlay:var(--panel);
+  --text:var(--ink); --text-2:var(--muted); --text-3:var(--muted); --text-4:var(--muted);
+  --brand:var(--green); --brand-text:var(--green); --focus-glow:0 0 0 2px #73a696;
+  --fill-1:var(--paper); --fill-2:#eaf1df; --fill-3:var(--mint); --shadow-lg:0 8px 25px #132a2333;
+  --r-control:6px; --r-sm:4px; --r-lg:8px; --fs-caption:15px; --fs-sm:13px; --fs-xs:12px;
+  --font-mono:var(--mono); --dur:120ms; --ease:ease-out; --row-md:39px;
+}
+.field-row > .h-select { display:flex; width:100%; margin:4px 0; }
+.picker-actions .h-select-btn { --row-md:33px; font-size:13px; }
+.h-select .ic, .h-select-list .ic { fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+
+/* Shared Trutina identity for the task workspace. */
+:root {
+  --paper: var(--canvas); --panel: var(--surface-panel); --ink: var(--text);
+  --muted: var(--text-2); --green: var(--brand-text); --mint: var(--brand-soft);
+  --rail: var(--surface-sidebar); --mono: var(--font-mono);
+  font-family: var(--font-sans);
+}
+.app-header { background: var(--surface-toolbar); }
+.app-mark, .welcome-mark { mask: url(/assets/brand-mark.svg) center / contain no-repeat; background: var(--text); color: transparent; border-radius: 0; }
+.history-rail { color: var(--text); border-inline-end: 1px solid var(--line); }
+.history-rail #new-task-button { background: var(--brand-soft); color: var(--brand-text); border-radius: var(--r-md); }
+.rail-heading h2, .rail-heading button, #task-list-empty, .task-row-stage, .task-row-meta,
+#task-list .project-group > details > summary { color: var(--text-3); }
+#task-list button:is(.is-selected, :hover) { background: var(--brand-soft); border-color: transparent; }
+#task-list button.is-selected { color: var(--brand-text); }
+.composer { background: var(--surface-1); border-color: var(--line-strong); border-radius: var(--r-2xl); box-shadow: var(--shadow-sm); }
+.user-message { background: var(--fill-2); border-color: var(--line); border-radius: var(--r-xl); }
+.inspector, dialog { background: var(--panel); }
+dialog { border-radius: var(--r-xl); box-shadow: var(--shadow-xl); }
+dialog::backdrop { background: var(--backdrop); }
+.h-select, .h-select-list {
+  --line: var(--border); --line-strong: var(--border-hover); --surface-1: var(--input); --surface-overlay: var(--popover);
+  --r-control: var(--r); --r-lg: 12px;
+}

@@ -1,0 +1,4 @@
+{
+  "text": "{\"file\":\"src/math/add.ts\",\"location\":\"src/math/add.ts:3\",\"fix\":\"第 3 行多减了 1，改成 return total。\"}",
+  "reason": "stop"
+}

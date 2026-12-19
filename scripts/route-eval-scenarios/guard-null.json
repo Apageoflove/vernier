@@ -1,0 +1,32 @@
+{
+  "id": "guard-null",
+  "title": "定位空值崩溃的根因",
+  "request": "排查 src/chat/guard.ts 空值崩溃的根因",
+  "spec": "任务规格（三个分派臂拿到完全相同的一份）：\n1. src/chat/guard.ts 的 guard(value) 在 value 为空时不能崩溃，必须返回 null；非空时仍返回 value.name。\n2. 新建 tests/chat/guard-null.test.ts，用 node:test 写一条断言 guard(null) 等于 null 的回归测试。\n3. 只改这两个文件，不要动其它文件。\n4. 运行 node --test tests/chat/guard-null.test.ts，把真实输出贴进报告。",
+  "files": ["src/chat/guard.ts"],
+  "expectedExpert": "debug",
+  "manualExpert": "debug",
+  "singleExpert": "general-purpose",
+  "note": "离线演练用参考改动比较分派选择；真实运行时三臂拿到同一份 spec，模型自己写实现与测试，验收在沙箱外做。",
+  "fixture": {
+    "src/chat/guard.ts": "export function guard(value) {\n  return value.name;\n}\n"
+  },
+  "patches": {
+    "debug": {
+      "src/chat/guard.ts": "export function guard(value) {\n  return value ? value.name : null;\n}\n",
+      "tests/chat/guard-null.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { guard } from \"../../src/chat/guard.ts\";\n\ntest(\"空值不会崩溃\", () => {\n  assert.equal(guard(null), null);\n});\n"
+    },
+    "general-purpose": {
+      "src/chat/guard.ts": "export function guard(value) {\n  return value.name;\n}\n",
+      "tests/chat/guard-null.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { guard } from \"../../src/chat/guard.ts\";\n\ntest(\"空值不会崩溃\", () => {\n  assert.equal(guard(null), null);\n});\n"
+    },
+    "test-writer": {
+      "src/chat/guard.ts": "export function guard(value) {\n  return value.name;\n}\n",
+      "tests/chat/guard-null.test.ts": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { guard } from \"../../src/chat/guard.ts\";\n\ntest(\"空值不会崩溃\", () => {\n  assert.equal(guard(null), null);\n});\n"
+    }
+  },
+  "verify": {
+    "command": ["node", "--disable-warning=ExperimentalWarning", "--test", "--test-timeout=8000", "tests/chat/guard-null.test.ts"]
+  },
+  "verifier": "guard-null"
+}

@@ -1,0 +1,14 @@
+﻿.workspace-launchers { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:6px 10px; }
+.workspace-launchers .btn { gap:5px; padding-inline:4px; white-space:nowrap; }
+.workspace-dialog[open] { display:grid; gap:10px; max-height:calc(100dvh - 32px); overflow:auto; overflow-wrap:anywhere; }
+.workspace-dialog h2,.workspace-dialog strong,.workspace-status { display:flex; align-items:center; gap:7px; }
+.workspace-dialog h2 .ic,.workspace-launchers .ic { color:var(--brand); }
+.workspace-dialog .ic { flex:none; }
+.workspace-dialog p,.workspace-dialog pre { margin:0; }
+.workspace-dialog :is(p,pre):empty { display:none; }
+.workspace-dialog input { min-width:0; width:100%; }
+.workspace-dialog pre { max-width:100%; overflow:auto; }
+.workspace-record { padding-block:10px; border-top:1px solid var(--line); }
+.workspace-record .btn { margin:2px; }
+.workspace-status,.workspace-path { font-size:var(--fs-caption); color:var(--text-2); }
+.workspace-path { margin-block:4px; font-family:var(--font-mono); }

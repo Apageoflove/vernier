@@ -1,0 +1,4 @@
+{
+  "text": "{\"verdict\":\"failed\",\"reason\":\"验收命令退出码为 1，其中一个断言失败。\"}",
+  "reason": "stop"
+}

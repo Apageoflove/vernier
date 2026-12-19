@@ -1,0 +1,76 @@
+/* Settings usage center uses the host's light and dark theme tokens. */
+.usage-center {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.uc-controls, .uc-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr));
+  gap: 8px;
+}
+.uc-controls .field { min-inline-size: 0; margin: 0; }
+.uc-controls .input { inline-size: 100%; min-inline-size: 0; }
+.uc-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 14px;
+}
+.uc-actions p { flex: 1 1 200px; margin: 0; }
+.uc-note, .uc-axis { font-size: var(--fs-sm); color: var(--text-3); line-height: 1.55; }
+.uc-cards { margin: 0 0 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr)); }
+.uc-metric {
+  padding: 12px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.uc-metric:first-child { background: var(--brand-soft); }
+.uc-metric dt { color: var(--text-2); font-size: var(--fs-sm); }
+.uc-metric dd { margin: 5px 0 0; }
+.uc-metric dd:first-of-type { font-size: 1.16em; font-weight: 650; line-height: 1.3; }
+.uc-trend { display: block; inline-size: 100%; block-size: 82px; fill: var(--brand); border-bottom: 1px solid var(--line); }
+.uc-axis { display: flex; justify-content: space-between; gap: 8px; margin-block: 4px 14px; }
+
+/* Only the calendar scrolls, preserving all seven cells in every week on compact screens. */
+.uc-calendar {
+  display: flex;
+  gap: 3px;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  padding-block: 3px;
+}
+.uc-week { display: grid; flex: 1 0 10px; gap: 3px; }
+.uc-day { aspect-ratio: 1; border-radius: 2px; background: var(--fill-3); }
+.uc-day[data-level="outside"] { background: var(--fill-1); }
+.uc-day[data-level="zero"] { background: none; box-shadow: inset 0 0 0 1px var(--text-3); }
+.uc-day[data-level="unknown"] { background: repeating-linear-gradient(135deg, var(--line-strong) 0 2px, transparent 2px 4px); }
+.uc-day[data-level="1"] { background: color-mix(in srgb, var(--brand) 25%, transparent); }
+.uc-day[data-level="2"] { background: color-mix(in srgb, var(--brand) 50%, transparent); }
+.uc-day[data-level="3"] { background: color-mix(in srgb, var(--brand) 75%, transparent); }
+.uc-day[data-level="4"] { background: var(--brand); }
+.uc-day:hover { outline: 1px solid var(--text); }
+.uc-calendar:focus-visible, .uc-agent summary:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+.uc-channels { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.uc-ring { inline-size: min(124px, 100%); block-size: auto; margin-inline: auto; }
+.uc-track { stroke: var(--fill-3); }
+.uc-color-0 { --uc-color: var(--brand); }
+.uc-color-1 { --uc-color: var(--reason); }
+.uc-color-2 { --uc-color: var(--warn); }
+.uc-color-3 { --uc-color: var(--success); }
+.uc-color-4 { --uc-color: var(--danger); }
+.uc-color-5 { --uc-color: var(--text-3); }
+.uc-ring circle:not(.uc-track) { stroke: var(--uc-color); }
+.uc-legend { flex: 1 1 220px; list-style: none; padding: 0; margin: 0; }
+.uc-legend li { display: flex; gap: 8px; align-items: baseline; padding-block: 4px; }
+.uc-swatch { display: block; flex: 0 0 9px; block-size: 9px; border-radius: 50%; background: var(--uc-color); }
+.uc-agent + .uc-agent { border-top: 1px solid var(--line); }
+.uc-agent summary { cursor: pointer; padding-block: 9px; }
+.uc-agent summary::marker { color: var(--text-3); }
+.uc-agent .uc-note { display: block; margin-inline-start: 16px; }
+.uc-agent ul { margin: 0; list-style: none; padding: 0 0 6px 20px; }
+.uc-agent li { border-inline-start: 1px solid var(--line-strong); padding: 6px 10px; }
+.uc-agent li .uc-note { margin-inline-start: 0; }

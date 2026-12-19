@@ -1,0 +1,69 @@
+/* Ordered previews also become the editable document when inline images are present. */
+:is(.composer, .inline-edit) textarea.inline-source {
+  position: absolute;
+  inset: 0 auto auto 0;
+  inline-size: 1px;
+  block-size: 1px;
+  min-height: 0;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.attachments.ordered-attachments.inline-composer:not([hidden]) {
+  min-block-size: 3em;
+  max-block-size: 40vh;
+  max-height: 40vh;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  font: var(--fs-base)/var(--lh-body) var(--font-sans);
+  cursor: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--brand);
+}
+.inline-composer:focus-visible { box-shadow: var(--focus-ring-inset); border-radius: var(--r-sm); }
+.inline-composer[aria-disabled="true"] { cursor: not-allowed; color: var(--text-3); }
+.inline-composer [data-att-id] { user-select: all; }
+.inline-composer .att-media { inline-size: 48px; block-size: 48px; }
+.inline-composer .att-thumb { pointer-events: none; }
+.attachments.ordered-attachments:not([hidden]) {
+  display: block;
+  max-block-size: min(9rem, 24vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border-block-end: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  text-align: start;
+}
+
+.ordered-attachments .ordered-fragment {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.ordered-attachments :is(.att-chip, .att-media) {
+  max-inline-size: 100%;
+  vertical-align: middle;
+  margin: 3px;
+}
+
+.ordered-attachments .att-media { display: inline-block; }
+.ordered-attachments button.att-chip img { width: 22px; height: 22px; }
+.ordered-attachments .att-x { min-inline-size: 24px; min-block-size: 24px; }
+.ordered-attachments:not(.inline-composer) [aria-current="location"],
+.inline-composer [data-selected] {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  background: var(--brand-soft);
+}
+.ordered-attachments :is(.att-chip, .att-media, button):focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}

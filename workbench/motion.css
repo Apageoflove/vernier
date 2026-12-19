@@ -1,0 +1,67 @@
+/* Decorative motifs and the quieter surface refresh. Every animation is disabled under prefers-reduced-motion. */
+
+/* ---------- motif: balance ---------- */
+.motif { display: block; overflow: visible; }
+.motif-scale { width: 168px; height: 105px; margin: 0 auto 6px; color: var(--brand); }
+.motif-scale .m-post, .motif-scale .m-bar, .motif-scale .m-string { fill: none; stroke: currentColor; stroke-linecap: round; }
+.motif-scale .m-post { stroke-width: 2.4; opacity: .55; }
+.motif-scale .m-bar { stroke-width: 2.6; }
+.motif-scale .m-string { stroke-width: 1.1; opacity: .5; }
+.motif-scale .m-dish { fill: color-mix(in srgb, currentColor 14%, transparent); stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.motif-scale .m-pivot { fill: var(--brass); }
+.motif-scale .m-ticks line { stroke: var(--sig-tick-color); stroke-width: 1.2; }
+.motif-scale .m-beam { transform-origin: 80px 30px; animation: m-tilt 6s var(--ease-in-out) infinite; }
+.motif-scale .m-pan { transform-box: view-box; animation: m-hang 6s var(--ease-in-out) infinite; }
+.motif-scale .m-pan-l { transform-origin: 34px 30px; }
+.motif-scale .m-pan-r { transform-origin: 126px 30px; }
+@keyframes m-tilt { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes m-hang { 0%, 100% { transform: rotate(4deg); } 50% { transform: rotate(-4deg); } }
+
+/* ---------- motif: working weights ---------- */
+.motif-working { width: 18px; height: 12px; flex: none; color: var(--brand); }
+.motif-working .m-weight { fill: currentColor; transform-box: fill-box; transform-origin: 50% 100%; animation: m-lift 1.2s var(--ease-in-out) infinite; opacity: .35; }
+.motif-working .m-weight:nth-child(2) { animation-delay: .15s; }
+.motif-working .m-weight:nth-child(3) { animation-delay: .3s; }
+@keyframes m-lift { 0%, 100% { transform: scaleY(.45); opacity: .35; } 40% { transform: scaleY(1); opacity: 1; } }
+
+/* ---------- motif: orbit ---------- */
+.motif-orbit { width: 96px; height: 96px; margin: 0 auto 8px; color: var(--brand); }
+.motif-orbit .m-ring { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 5; opacity: .45; }
+.motif-orbit .m-ring-2 { opacity: .3; }
+.motif-orbit .m-core { fill: currentColor; }
+.motif-orbit .m-sat { fill: var(--brass); }
+.motif-orbit .m-sat-2 { fill: currentColor; opacity: .7; }
+.motif-orbit .m-orbiter { transform-origin: 50px 50px; animation: m-spin 14s linear infinite; }
+.motif-orbit .m-orbiter-2 { animation-duration: 9s; animation-direction: reverse; }
+@keyframes m-spin { to { transform: rotate(360deg); } }
+
+/* ---------- empty states ---------- */
+.empty { position: relative; isolation: isolate; }
+.empty::before { content: ''; position: absolute; inset: -40px 0 auto; height: 320px; z-index: -1; background: var(--sig-glow); pointer-events: none; }
+.empty h2 { margin-top: 4px; letter-spacing: .01em; }
+.suggest { gap: 10px; }
+.suggest-item { position: relative; display: grid; grid-template-columns: 30px 1fr; column-gap: 10px; row-gap: 2px; align-items: start; padding: 12px 14px; border-radius: var(--r-lg); box-shadow: var(--shadow-xs); transition: border-color var(--dur), background var(--dur), transform var(--dur), box-shadow var(--dur); }
+.suggest-item > .ic { grid-row: span 2; width: 30px; height: 30px; padding: 7px; border-radius: var(--r); background: var(--brand-soft); color: var(--brand-text); }
+.suggest-item:hover { border-color: var(--brand-border); background: var(--surface-1); box-shadow: var(--shadow-md); transform: translateY(-1px); }
+.suggest-item:nth-child(2) > .ic { background: var(--brass-soft); color: var(--brass); }
+.suggest-item:nth-child(3) > .ic { background: var(--info-soft); color: var(--info-text); }
+.suggest-item:nth-child(4) > .ic { background: var(--reason-soft); color: var(--reason); }
+.empty-hint kbd { margin-inline-end: 2px; }
+
+/* ---------- conversation ---------- */
+.user-bubble { background: color-mix(in srgb, var(--brand) 7%, var(--surface-1)); border-color: color-mix(in srgb, var(--brand) 16%, var(--line)); }
+.turn-process > summary { gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--fill-1); }
+.turn-process > summary:hover { border-color: var(--line-strong); background: var(--fill-2); }
+.working { gap: 10px; padding: 6px 12px; width: fit-content; border: 1px solid var(--brand-border); border-radius: var(--r-pill); background: var(--brand-soft); color: var(--brand-text); }
+.working .working-time { color: var(--text-3); }
+.conv-dot.st-running { animation: m-breathe 2s var(--ease-in-out) infinite; }
+@keyframes m-breathe { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 18%, transparent); } }
+
+/* the composer's top edge carries a slow light while a turn runs */
+:root:not([data-presentation]) .composer.running::before { opacity: 1; inset-inline: 0; background: linear-gradient(90deg, transparent, var(--brand), transparent) 0 0 / 40% 100% no-repeat; animation: m-sweep 3.2s linear infinite; }
+@keyframes m-sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .motif *, .conv-dot.st-running, .composer.running::before { animation: none !important; }
+  .suggest-item:hover { transform: none; }
+}

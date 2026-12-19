@@ -1,0 +1,86 @@
+/** Opt-in real Chromium/OD test. Run this file directly, never as part of offline regression. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'file:///E:/agent/codex/harness/tools/playwright/node_modules/playwright/index.mjs';
+
+const base = mkdtempSync(join(process.env.HARNESS_TEST_TMP || 'E:/agent/codex/tmp', 'harness-workbench-live-'));
+const project = join(base, '示例项目'), runtime = join(base,'runtime');
+mkdirSync(project);
+writeFileSync(join(project,'value.mjs'),'export const value = 0;\n');
+writeFileSync(join(project,'value.test.mjs'), "import {test} from 'node:test';import assert from 'node:assert/strict';import {value} from './value.mjs';test('目标值为 1',()=>assert.equal(value,1));\n");
+const env = { ...process.env, MAGPIE_API_KEY: process.env.MAGPIE_API_KEY || 'magpie' };
+const child = spawn(process.execPath,['--disable-warning=ExperimentalWarning','src/cli.ts','--runtime',runtime,'workbench'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+let browser;
+try {
+  const url = await new Promise((resolve,reject) => {
+    let text = ''; const timer = setTimeout(()=>reject(new Error('startup timeout')),8000);
+    child.once('exit',()=>{clearTimeout(timer);reject(new Error('workbench exited'));});
+    child.stdout.on('data',chunk=>{text+=chunk;const match=text.match(/http:\/\/127\.0\.0\.1:\d+\/#key=[\w-]+/);if(match){clearTimeout(timer);resolve(new URL(match[0]));}});
+  });
+  browser=await chromium.launch({executablePath:'E:/agent/codex/harness/tools/browsers/chromium_headless_shell-1208/chrome-headless-shell-win64/chrome-headless-shell.exe', headless:true});
+  const page=await browser.newPage({viewport:{width:1340,height:900}, deviceScaleFactor:1});
+  page.setDefaultTimeout(7000);
+  await page.goto(url.href);
+  await page.locator('#project-input').fill(project);
+  await page.locator('#kind-input').selectOption('large');
+  await page.locator('#model-input').selectOption('opendesign/deepseek-v4.1-flash');
+  await page.locator('#files-input').fill('value.mjs');
+  await page.locator('#cases-input').fill('value.test.mjs');
+  await page.locator('#prompt-input').fill('把 value.mjs 中的 value 改为 1。本轮只授权访问 value.mjs。先读取它，再用返回的 SHA256 修改。验收用例由宿主执行，完成后简短说明改动。');
+  await page.screenshot({path:join(base,'create.png')});
+  await page.locator('#create-task-button').click();
+  await page.locator('#approve-button').click();
+  assert.match(await page.locator('#approval-spec').innerText(),/value\.test\.mjs/);
+  await page.screenshot({path:join(base,'approval.png')});
+  await page.locator('#approval-dialog button[value="approve"]').click();
+  await page.locator('.turn-process').first().waitFor({timeout:55000});
+  await page.waitForFunction(()=>['已完成','检查未通过'].includes(document.querySelector('#task-stage')?.textContent),{},{timeout:65000});
+  const token = new URLSearchParams(url.hash.slice(1)).get('key');
+  const headers = { authorization: 'Bearer '+token };
+  const {tasks} = await (await fetch(url.origin+'/api/tasks',{headers})).json();
+  const task = await (await fetch(url.origin+'/api/tasks/'+tasks[0].id,{headers})).json();
+  await page.evaluate(() => window.scrollTo(0,0));
+  await page.screenshot({path:join(base,'receipt.png')});
+  if (task.stage!=='finished') throw new Error('未结项：'+task.error);
+  const turn=JSON.parse(readFileSync(join(runtime,'turns.jsonl'),'utf8').trim().split('\n').at(-1));
+  assert.equal(turn.fixture,false);
+  assert.equal(turn.modelId,'opendesign/deepseek-v4.1-flash');
+  assert.ok(turn.toolEvents.some(e=>e.name==='apply_edit'&&e.ok));
+  assert.equal(task.receipt.status,'finished');
+  assert.ok(task.processTurns[0].usage.totalTokens>0);
+  assert.match(await page.locator('.turn-usage summary').first().innerText(),/tokens/);
+  assert.deepEqual(task.receipt.checks.filter(c=>c.actor!=='executor').map(c=>c.actor),['verifier','lead']);
+  const process=task.processTurns[0];
+  assert.ok(process.items.some(item=>item.kind==='tool'&&item.status==='done'));
+  assert.ok(process.changes.some(item=>item.before.includes('0')&&item.after.includes('1')));
+  await page.locator('#file-changes summary').first().click();
+  assert.match(await page.locator('#file-changes .added').first().innerText(),/1/);
+  await page.locator('[data-explorer-tab=files]').click();
+  await page.getByRole('button',{name:'value.mjs',exact:true}).click();
+  assert.match(await page.locator('.file-text').innerText(),/value\s*=\s*1/);
+  await page.screenshot({path:join(base,'files.png')});
+  await page.locator('[data-explorer-tab=changes]').click();
+  await page.locator('#followup-input').fill('用一句话说明刚才改了哪个文件，以及怎样验证。');
+  await page.locator('#followup-button').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.model-turn').length===2&&document.querySelectorAll('.model-turn')[1].querySelector('.turn-process summary').textContent.includes('已完成'),{},{timeout:65000});
+  const latest=await(await fetch(url.origin+'/api/tasks/'+task.id,{headers})).json();
+  assert.equal(latest.stage,'finished');assert.deepEqual(latest.receipt,task.receipt);
+  assert.ok(latest.processTurns[1].answer);assert.equal(latest.processTurns[1].role,'lead');
+  await page.locator('.turn-process').first().evaluate(el=>{el.open=true;});
+  await page.locator('#chat-scroll').evaluate(el=>el.scrollTop=0);
+  await page.screenshot({path:join(base,'conversation.png')});
+  await page.locator('#followup-input').fill('请再逐项说明这个测试的输入和输出。');await page.locator('#followup-button').click();
+  await page.locator('#cancel-run:enabled').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.model-turn')[2]?.querySelector('.turn-process summary')?.textContent.includes('已中断'));
+  const stopped=await(await fetch(url.origin+'/api/tasks/'+task.id,{headers})).json();
+  assert.equal(stopped.stage,'finished');assert.equal(stopped.processTurns.at(-1).status,'interrupted');assert.deepEqual(stopped.receipt,task.receipt);
+  const result={base,model:turn.modelId,stage:latest.stage,revision:task.receipt.revision,checks:task.receipt.checks.length,activityKinds:[...new Set(latest.processTurns.flatMap(t=>t.items.map(i=>i.kind)))],completedTurns:latest.processTurns.length,interruptedFollowup:true,usage:stopped.processTurns.map(t=>({status:t.status,tokens:t.usage?.totalTokens??null,billing:t.billing??null}))};
+  writeFileSync(join(base,'verification.json'),JSON.stringify(result,null,2));
+  console.log(JSON.stringify(result));
+} finally {
+  if(browser)await browser.close();
+  if(child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();await exited;}
+}

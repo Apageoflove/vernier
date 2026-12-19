@@ -1,0 +1,396 @@
+/*
+ * 执衡 Trutina design tokens (source: F:/harness/design/tokens.css).
+ *
+ * Loaded right after app.css. Every variable app.css, select.css and stats.js styles read is redefined in the
+ * "Legacy aliases" block at the end, so existing rules pick up the new palette without edits; app.css keeps
+ * its own [data-theme] blocks as the fallback if this file is removed.
+ *
+ * Themes are scoped to [data-theme] (not only :root) so a subtree can carry its own theme, which the
+ * component gallery uses to show light and dark side by side.
+ */
+
+/* ---------- CJK face with real weights ----------
+ * A plain family list picks the first installed CJK family for every weight. If that family only has a
+ * Regular file (common with MiSans/HarmonyOS installed by hand), Chromium fakes bold by smearing the
+ * outline. These per-weight local() faces walk the same preference order but per weight, so 600 falls
+ * through to the next family that really has a bold. unicode-range keeps Latin on the Latin face. */
+@font-face {
+  font-family: "Harness CJK"; font-weight: 100 449; font-display: swap;
+  unicode-range: U+2E80-2FDF, U+3000-30FF, U+3100-312F, U+3190-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
+  src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC_Regular"), local("HarmonyOSSansSC-Regular"),
+       local("MiSans Regular"), local("MiSans-Regular"), local("PingFang SC Regular"), local("PingFangSC-Regular"),
+       local("Microsoft YaHei UI"), local("MicrosoftYaHeiUI"), local("Noto Sans CJK SC Regular"), local("NotoSansCJKsc-Regular"), local("Source Han Sans SC Regular");
+}
+@font-face {
+  font-family: "Harness CJK"; font-weight: 450 579; font-display: swap;
+  unicode-range: U+2E80-2FDF, U+3000-30FF, U+3100-312F, U+3190-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
+  src: local("HarmonyOS Sans SC Medium"), local("HarmonyOS_Sans_SC_Medium"), local("HarmonyOSSansSC-Medium"),
+       local("MiSans Medium"), local("MiSans-Medium"), local("PingFang SC Medium"), local("PingFangSC-Medium"),
+       local("Microsoft YaHei UI"), local("MicrosoftYaHeiUI"), local("Noto Sans CJK SC Medium"), local("NotoSansCJKsc-Medium");
+}
+@font-face {
+  font-family: "Harness CJK"; font-weight: 580 900; font-display: swap;
+  unicode-range: U+2E80-2FDF, U+3000-30FF, U+3100-312F, U+3190-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
+  src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"), local("HarmonyOSSansSC-Bold"),
+       local("MiSans Semibold"), local("MiSans-Semibold"), local("PingFang SC Semibold"), local("PingFangSC-Semibold"),
+       local("Microsoft YaHei UI Bold"), local("MicrosoftYaHeiUI-Bold"), local("Noto Sans CJK SC Bold"), local("NotoSansCJKsc-Bold");
+}
+
+:root {  /* ---------- type ---------- */
+  /* Latin first so Latin glyphs come from the Latin face; CJK falls through to the first installed CJK
+     face. "InterVariable" only resolves when the optional bundled font is loaded (see brand.md). */
+  --font-latin: -apple-system, BlinkMacSystemFont, "SF Pro Text", "InterVariable", "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue";
+  --font-cjk: "Harness CJK", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei";
+  --font-sans: var(--font-latin), var(--font-cjk), system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "InterVariable", "Inter Display", "Segoe UI Variable Display", "Segoe UI", -apple-system, var(--font-cjk), system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, "Sarasa Mono SC", "Microsoft YaHei UI", monospace;
+  --font-features: "cv11", "ss03", "calt";
+  --font-features-num: "tnum", "cv11";
+
+  --mark-image: url(/assets/brand-mark.svg); --ui-font-size: 14px;
+  --p: 0; /* progress fraction, set inline per element */
+  --fs-2xs: calc(var(--ui-font-size) - 4px);   /* 10 */
+  --fs-xs: calc(var(--ui-font-size) - 3px);    /* 11 */
+  --fs-sm: calc(var(--ui-font-size) - 2px);    /* 12 */
+  --fs-caption: calc(var(--ui-font-size) - 1px); /* 13 */
+  --fs-base: var(--ui-font-size);              /* 14 */
+  --fs-md: calc(var(--ui-font-size) + 1px);    /* 15 */
+  --fs-lg: calc(var(--ui-font-size) + 2px);    /* 16 */
+  --fs-xl: calc(var(--ui-font-size) + 4px);    /* 18 */
+  --fs-2xl: calc(var(--ui-font-size) + 8px);   /* 22 */
+  --fs-3xl: calc(var(--ui-font-size) + 14px);  /* 28 */
+  --fs-code: calc(var(--ui-font-size) - 1.5px);
+
+  --lh-tight: 1.25;
+  --lh-snug: 1.45;
+  --lh-body: 1.6;   /* CJK needs more leading than Latin-only UIs (Linear uses 1.5) */
+  --lh-prose: 1.72;
+
+  --fw-regular: 400;
+  --fw-medium: 520; /* variable fonts render 520; static fonts round to 500 */
+  --fw-semibold: 620;
+  --fw-bold: 700;
+
+  --tracking-tight: -0.011em; /* Latin display only; never apply negative tracking to CJK runs */
+  --tracking-caps: 0.06em;
+
+  /* ---------- space (4px base, 2px half-steps for dense rows) ---------- */
+  --sp-0: 0; --sp-px: 1px; --sp-0h: 2px; --sp-1: 4px; --sp-1h: 6px; --sp-2: 8px; --sp-2h: 10px;
+  --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+
+  --row-xs: 22px; --row-sm: 26px; --row-md: 32px; --row-lg: 34px; --row-xl: 40px;
+
+  /* ---------- radius ---------- */
+  --r-2xs: 3px; --r-xs: 4px; --r-sm: 6px; --r: 8px; --r-md: 10px; --r-lg: 12px; --r-xl: 16px; --r-2xl: 20px; --r-pill: 999px;
+  --r-card: var(--r-lg);
+  --r-control: var(--r);
+
+  /* ---------- motion ---------- */
+  --dur-instant: 60ms;
+  --dur-fast: 100ms;
+  --dur: 140ms;
+  --dur-slow: 220ms;
+  --dur-slower: 320ms;
+  --ease-precision: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease: var(--ease-precision);
+  --ease-out: var(--ease-precision);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
+
+  /* ---------- layout ---------- */
+  --left-w: 232px; --right-w: 328px; --chat-w: 800px; --topbar-h: 48px;
+
+  /* ---------- z ---------- */
+  --z-sticky: 2; --z-resizer: 6; --z-popup: 20; --z-menu: 50; --z-modal: 80; --z-toast: 100; --z-tooltip: 110;
+}
+
+/* =====================================================================
+   LIGHT · Platinum
+   ===================================================================== */
+:root, [data-theme=light] {
+  color-scheme: light;
+
+
+  --n-0: #fdfeff;
+  --n-25: #fafbfd;
+  --n-50: #f1f3f6;
+  --n-100: #e6e9ee;
+  --n-150: #dfe3e8;
+  --n-200: #d1d5dc;
+  --n-300: #bbc1cb;
+  --n-400: #8a919e;
+  --n-500: #737986;
+  --n-600: #616773;
+  --n-700: #555b66;
+  --n-800: #32353c;
+  --n-900: #111318;
+  --n-950: #09090b;
+
+
+  --brand-50: var(--n-50);
+  --brand-100: var(--n-100);
+  --brand-300: var(--n-600);
+  --brand-500: var(--n-700);
+  --brand-600: var(--n-900);
+  --brand-700: var(--n-800);
+  --brand-800: var(--n-700);
+  --brand: var(--n-900);
+  --brand-hover: var(--brand-700);
+  --brand-press: var(--brand-800);
+  --brand-contrast: var(--n-0);
+  --brand-text: var(--n-900);
+  --brand-soft: color-mix(in srgb, var(--brand-600) 9%, transparent);
+  --brand-soft-hover: color-mix(in srgb, var(--brand-600) 14%, transparent);
+  --brand-border: color-mix(in srgb, var(--brand-600) 38%, transparent);
+
+
+  --brass: var(--text-2);
+  --brass-soft: color-mix(in srgb, var(--brand) 12%, transparent);
+
+  /* surfaces (elevation ladder: canvas < raised < overlay) */
+  --metal-face: #fafbfc;
+  --metal-ink: #111318;
+  --metal-line: rgba(15,23,36,.10);
+  --metal-hover: #f4f7fa;
+  --optical-ink: #111318;
+  --optical-grid: rgba(15,23,36,.18);
+  --shadow-float: 0 2px 8px rgba(15,23,36,.04), 0 12px 32px rgba(15,23,36,.05);
+  --border-hairline: rgba(15,23,36,.09); --border-default: rgb(15 23 36 / 16%);
+  --border-active: var(--n-600);
+  --text-1: var(--n-900);
+  --accent-solid: var(--brand);
+  --accent-soft: var(--brand-soft);
+  --status-ok: var(--success-text);
+  --status-danger: var(--danger-text);
+  --status-wait: var(--warn-text);
+  --radius-control: 7px;
+  --radius-dock: 16px;
+  --surface-0: var(--n-100);
+  --surface-1: var(--n-50);
+  --surface-2: var(--n-25);
+  --surface-3: var(--n-0);
+  --canvas: var(--surface-1);
+  --surface-sunken: var(--surface-0);
+  --surface-sidebar: var(--surface-0);
+  --surface-panel: var(--surface-2);
+  --surface-overlay: var(--surface-3);
+  --surface-toolbar: var(--surface-2);
+  --surface-inverse: var(--n-900);
+
+  /* text */
+  --text: var(--text-1);
+  --text-2: var(--n-700);
+  /* text-3 is the old --fg-subtlest and carries most secondary text: kept at >= 4.5:1 on canvas, sidebar and cards. */
+  --text-3: var(--n-600);
+  --text-4: var(--n-400);
+  --text-inverse: var(--n-0);
+  --text-on-brand: var(--brand-contrast);
+
+  /* lines and fills (translucent so they work on any surface) */
+  --line: var(--border-hairline);
+  --line-strong: var(--border-default);
+  --line-focus: var(--border-active);
+  --fill-1: rgb(15 23 36 / 3.5%);
+  --fill-2: rgb(15 23 36 / 5.5%);
+  --fill-3: rgb(15 23 36 / 8%);
+  --fill-selected: rgb(15 23 36 / 6.5%);
+
+  /* semantic */
+  --success: #25674b; --success-soft: #e8f5ec; --success-text: #17632d; --success-border: color-mix(in srgb, #23863f 32%, transparent);
+  --warn: #865622; --warn-soft: #fdf2e3; --warn-text: #8a4a00; --warn-border: color-mix(in srgb, #c26a00 36%, transparent);
+  --danger: #a43743; --danger-soft: #fcebeb; --danger-text: #a3222a; --danger-border: color-mix(in srgb, #d1343a 32%, transparent);
+  --info: #525e70; --info-soft: #e9edf2; --info-text: #38475c; --info-border: color-mix(in srgb, #2f6fdb 30%, transparent);
+  --reason: var(--text-2); --reason-soft: color-mix(in srgb, var(--brand) 9%, transparent);
+
+  /* code */
+  --code-surface: var(--surface-0);
+  --term-surface: var(--surface-0);
+  --diff-add-fg: var(--success-text); --diff-del-fg: var(--danger-text);
+  --diff-add-surface: rgb(35 134 63 / 9%); --diff-del-surface: rgb(209 52 58 / 8%); --diff-hunk-surface: var(--fill-2);
+
+  /* shadows: a hairline ring plus soft ambient layers (Raycast/Linear style) */
+  --shadow-xs: 0 1px 1px rgb(15 23 36 / 4%);
+  --shadow-sm: 0 1px 2px rgb(15 23 36 / 5%), 0 1px 1px rgb(15 23 36 / 3%);
+  --shadow-md: 0 1px 2px rgb(15 23 36 / 4%), 0 6px 16px -4px rgb(15 23 36 / 8%);
+  --shadow-lg: 0 0 0 1px rgb(15 23 36 / 5%), 0 4px 10px -2px rgb(15 23 36 / 6%), 0 16px 36px -8px rgb(15 23 36 / 14%);
+  --shadow-xl: 0 0 0 1px rgb(15 23 36 / 5%), 0 10px 24px -6px rgb(15 23 36 / 10%), 0 32px 64px -16px rgb(15 23 36 / 22%);
+  --shadow-inset-top: inset 0 1px 0 rgb(255 255 255 / 70%);
+
+  /* focus: 2px gap in the surface color, then a 2px teal ring */
+  --focus-ring: 0 0 0 2px var(--canvas), 0 0 0 4px color-mix(in srgb, var(--brand) 70%, transparent);
+  --focus-ring-inset: inset 0 0 0 2px color-mix(in srgb, var(--brand) 70%, transparent);
+  --focus-glow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent);
+
+  --backdrop: rgb(18 18 17 / 32%);
+  --scrollbar: rgb(15 23 36 / 14%);
+  --scrollbar-hover: rgb(15 23 36 / 26%);
+  --selection: color-mix(in srgb, var(--brand) 22%, transparent);
+
+  /* signature: 刻度 graduation ticks and the symmetric 衡 beam */
+  --sig-tick-color: rgb(15 23 36 / 12%);
+  --sig-beam: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--brand) 55%, transparent) 50%, transparent 100%);
+  --sig-glow: radial-gradient(60% 46% at 50% 0%, color-mix(in srgb, var(--brand) 7%, transparent) 0%, transparent 70%);
+}
+
+/* =====================================================================
+   DARK · Obsidian
+   ===================================================================== */
+[data-theme=dark] {
+  color-scheme: dark;
+
+  --n-0: #09090b;
+  --n-25: #101013;
+  --n-50: #17171b;
+  --n-100: #1d1d23;
+  --n-150: #24242b;
+  --n-200: #313137;
+  --n-300: #43434a;
+  --n-400: #555963;
+  --n-500: #747982;
+  --n-600: #8a8f98;
+  --n-700: #a4a8af;
+  --n-800: #d7d9dd;
+  --n-900: #f2f3f5;
+  --n-950: #fafafd;
+
+  --brand-50: var(--n-50);
+  --brand-100: var(--n-100);
+  --brand-300: var(--n-600);
+  --brand-500: var(--n-700);
+  --brand-600: var(--n-900);
+  --brand-700: var(--n-800);
+  --brand-800: var(--n-700);
+  --brand: var(--n-900);
+  --brand-hover: var(--brand-700);
+  --brand-press: var(--brand-300);
+  --brand-contrast: var(--n-0);
+  --brand-text: var(--n-900);
+  --brand-soft: color-mix(in srgb, var(--brand) 13%, transparent);
+  --brand-soft-hover: color-mix(in srgb, var(--brand) 19%, transparent);
+  --brand-border: color-mix(in srgb, var(--brand) 40%, transparent);
+
+  --brass: var(--text-2);
+  --brass-soft: color-mix(in srgb, var(--brand) 14%, transparent);
+
+  --metal-face: rgba(255,255,255,.05);
+  --metal-ink: #e4e7ec;
+  --metal-line: rgba(255,255,255,.10);
+  --metal-hover: rgba(255,255,255,.09);
+  --optical-ink: #e4e7ec;
+  --optical-grid: rgba(228,231,236,.17);
+  --shadow-float: 0 2px 8px rgb(0 0 0 / 14%), 0 12px 32px rgb(0 0 0 / 23%);
+  --border-hairline: rgba(255,255,255,0.07); --border-default: rgb(255 255 255 / 15%);
+  --border-active: var(--n-600);
+  --text-1: var(--n-900);
+  --accent-solid: var(--brand);
+  --accent-soft: var(--brand-soft);
+  --status-ok: var(--success-text);
+  --status-danger: var(--danger-text);
+  --status-wait: var(--warn-text);
+  --radius-control: 7px;
+  --radius-dock: 16px;
+  --surface-0: var(--n-0);
+  --surface-1: var(--n-25);
+  --surface-2: var(--n-50);
+  --surface-3: var(--n-100);
+  --canvas: var(--surface-1);
+  --surface-sunken: var(--surface-0);
+  --surface-sidebar: var(--surface-0);
+  --surface-panel: var(--surface-2);
+  --surface-overlay: var(--surface-3);
+  --surface-toolbar: var(--surface-2);
+  --surface-inverse: var(--n-900);
+
+  --text: var(--text-1);
+  --text-2: var(--n-600);
+  --text-3: var(--n-600);
+  --text-4: var(--n-400);
+  --text-inverse: var(--n-0);
+
+  --line: var(--border-hairline);
+  --line-strong: var(--border-default);
+  --fill-1: rgb(242 243 245 / 3.5%);
+  --fill-2: rgb(242 243 245 / 6%);
+  --fill-3: rgb(242 243 245 / 9.5%);
+  --fill-selected: rgb(242 243 245 / 8%);
+
+  --success: #84b69e; --success-soft: rgb(72 192 114 / 13%); --success-text: #86dca5; --success-border: rgb(72 192 114 / 32%);
+  --warn: #d9b683; --warn-soft: rgb(240 160 60 / 13%); --warn-text: #f6c27e; --warn-border: rgb(240 160 60 / 34%);
+  --danger: #e79195; --danger-soft: rgb(242 98 106 / 13%); --danger-text: #f79ca1; --danger-border: rgb(242 98 106 / 34%);
+  --info: #aab2be; --info-soft: #2a2b31; --info-text: #ccd2da; --info-border: rgb(157 172 188 / 32%);
+  --reason: var(--text-2); --reason-soft: rgb(242 243 245 / 12%);
+
+  --code-surface: var(--surface-0);
+  --term-surface: var(--surface-0);
+  --diff-add-fg: var(--success-text); --diff-del-fg: var(--danger-text);
+  --diff-add-surface: rgb(72 192 114 / 11%); --diff-del-surface: rgb(242 98 106 / 10%); --diff-hunk-surface: var(--fill-2);
+
+  --shadow-xs: 0 1px 1px rgb(0 0 0 / 30%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 20px -6px rgb(0 0 0 / 45%);
+  --shadow-lg: 0 0 0 1px rgb(255 255 255 / 6%), 0 6px 14px -4px rgb(0 0 0 / 45%), 0 20px 44px -10px rgb(0 0 0 / 60%);
+  --shadow-xl: 0 0 0 1px rgb(255 255 255 / 7%), 0 12px 28px -6px rgb(0 0 0 / 50%), 0 36px 72px -16px rgb(0 0 0 / 70%);
+  --shadow-inset-top: inset 0 1px 0 rgb(255 255 255 / 4%);
+
+  --focus-ring: 0 0 0 2px var(--canvas), 0 0 0 4px color-mix(in srgb, var(--brand) 75%, transparent);
+  --focus-glow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
+
+  --backdrop: rgb(0 0 0 / 55%);
+  --scrollbar: rgb(242 243 245 / 13%);
+  --scrollbar-hover: rgb(242 243 245 / 24%);
+  --selection: color-mix(in srgb, var(--brand) 30%, transparent);
+
+  --sig-tick-color: rgb(242 243 245 / 11%);
+  --sig-glow: radial-gradient(60% 46% at 50% 0%, color-mix(in srgb, var(--brand) 9%, transparent) 0%, transparent 70%);
+}
+
+/* =====================================================================
+   Legacy aliases: every variable workbench/app.css reads today.
+   ===================================================================== */
+:root, [data-theme=light], [data-theme=dark] {
+  --bg: var(--canvas);
+  --sidebar: var(--surface-sidebar);
+  --panel: var(--surface-panel);
+  --card: var(--surface-2);
+  --popover: var(--surface-overlay);
+  --menu-hover: var(--fill-2);
+  --input: var(--surface-2);
+  --border: var(--line);
+  --border-hover: var(--line-strong);
+  --hover: var(--fill-2);
+  --selected: var(--fill-selected);
+  --surface: var(--fill-1);
+  --surface-hover: var(--fill-2);
+  --bubble: var(--fill-2);
+  --fg: var(--text);
+  --fg-subtle: var(--text-2);
+  --fg-subtlest: var(--text-3);
+  --primary: var(--n-900);
+  --primary-fg: var(--n-25);
+  --secondary: var(--fill-3);
+  --accent: var(--brand-soft);
+  --tag: var(--fill-2);
+  --blue: var(--brand);
+  --blue-fg: var(--brand-text);
+  --success-surface: var(--success-soft);
+  --success-surface-fg: var(--success-text);
+  --warning: var(--warn);
+  --warning-surface: var(--warn-soft);
+  --warning-surface-fg: var(--warn-text);
+  --danger-surface: var(--danger-soft);
+  --danger-surface-fg: var(--danger-text);
+  --progress-surface: var(--brand-soft);
+  --progress-surface-fg: var(--brand-text);
+  --reasoning: var(--reason);
+  --diff-add: var(--diff-add-fg);
+  --diff-del: var(--diff-del-fg);
+  --diff-add-bg: var(--diff-add-surface);
+  --diff-del-bg: var(--diff-del-surface);
+  --diff-hunk-bg: var(--diff-hunk-surface);
+  --code-bg: var(--code-surface);
+  --term-bg: var(--term-surface);
+  --resize: var(--brand);
+  --shadow-composer: var(--shadow-md);
+  --shadow-pop: var(--shadow-lg);
+  --r: 8px;
+}

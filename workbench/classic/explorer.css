@@ -1,0 +1,19 @@
+/* Project tree, media viewer and line-level changes in the right inspector. */
+.turn-usage{margin:8px 0;color:var(--muted);font:12px/1.6 var(--mono)}.turn-usage summary{cursor:pointer}.turn-usage p{margin:3px 0}
+.explorer-tabs,.preview-actions,.preview-head,.explorer-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.explorer-tabs{border-bottom:1px solid var(--line);margin:0 0 12px}
+.explorer-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 9px;background:transparent;color:var(--muted)}
+.explorer-tabs button[aria-pressed=true]{border-color:var(--green);color:var(--green);font-weight:650}
+body:is([data-inspector-tab=changes],[data-inspector-tab=files]) :is(.compose-settings,.inspection-content){display:none}
+body:is([data-inspector-tab=changes],[data-inspector-tab=files]):not(.inspector-closed){--right:clamp(315px,34vw,590px)}
+.explorer-head,.preview-head{justify-content:space-between}.exp-hint,.preview-actions span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#file-tree{max-height:39vh;overflow:auto;padding:6px 0}.tree-children{padding-left:15px;border-left:1px solid var(--line);margin-left:6px}
+.tree-file,.tree-folder summary{text-align:left;font:13px/1.45 var(--mono);overflow-wrap:anywhere;padding:5px 4px}
+.tree-file{display:block;width:100%;border:0;background:transparent}.tree-file:hover,.tree-file.chosen{background:#e7f1e9;color:var(--green)}
+.tree-file::before{content:'·';margin-right:8px;color:#637c6d}.preview-actions{margin:6px 0 10px}.preview-actions button,.explorer-head button{font-size:12px}
+#file-preview{border-top:1px solid var(--line);padding-top:13px}.preview-head strong,.exp-filename{overflow-wrap:anywhere}
+.preview-body{max-height:48vh;overflow:auto}.preview-body img,.preview-body video{display:block;max-width:100%;height:auto;margin:auto}.preview-body audio{width:100%}.preview-body .file-text{max-height:none;white-space:pre-wrap;font:13px/1.6 var(--mono)}
+#preview-dialog{width:min(1050px,95vw);max-height:93vh}#preview-dialog .preview-body{max-height:72vh}#preview-dialog .preview-actions button:first-child{display:none}#preview-dialog #file-preview{border:0}
+.patch-grid{font:12px/1.5 var(--mono);overflow:auto;max-height:48vh;border:1px solid var(--line);border-radius:5px;margin:7px 0}
+.patch-line{display:grid;grid-template-columns:3em 3em minmax(max-content,1fr);min-width:max-content}.patch-line code{white-space:pre;padding:1px 4px}.lineno{color:#626b65;text-align:right;border-right:1px solid #bac9c050;padding:0 3px}.patch-line.added{background:#e4f5e6}.patch-line.removed{background:#fce9e6}.patch-line.hunk{background:#edf0f3;color:#566576}.patch-line.hunk code{grid-column:1/-1}.patch-line.hunk .lineno{display:none}
+#explorer-changes .change-card summary,#git-preview summary{font:13px var(--mono);padding:6px 0;overflow-wrap:anywhere}#git-preview{margin-top:10px;font-size:13px}#git-preview h3{margin-top:8px}

@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpRoot} from '../helpers/platform.ts';
+import {createBreaker} from '../../src/chat/breaker.ts';
+test('resume after 1331 minutes starts a new clock without inventing evidence or clearing retries',()=>{
+ let now=100;
+ const settings={runtime:mkdtempSync(join(tmpRoot,'idle-')),now:()=>now,staleAfterMs:60000};
+ const first=createBreaker(settings);
+ first.record({freshEvidence:true}); first.record({timedOut:true});
+ now+=1331*60000;
+ const next=createBreaker(settings);
+ assert.equal(next.snapshot().verdict,'refuse');
+ next.beginUserTurn();
+ assert.equal(next.record({}).verdict,'allow');
+ assert.equal(next.snapshot().counters.lastEvidenceAt,100);
+ assert.equal(next.snapshot().counters.consecutiveTimeouts,1);
+ now+=60000;
+ assert.equal(next.snapshot().verdict,'refuse');
+ next.beginUserTurn();
+ assert.equal(next.record({timedOut:true}).verdict,'prompt');
+ assert.equal(next.record({timedOut:true}).verdict,'refuse');
+});

@@ -1,0 +1,66 @@
+/** Verify crash recovery, project scope, fees and idempotency without providers. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createJobCoordinator } from '../../src/plugins/job-coordinator.ts';
+
+const scope={conversationId:'session',project:'one'};
+const config={id:'studio',plugin:'orchestral' as const,modelId:'local/video',enabled:true,rate:5,limit:20,endpoint:'https://media.example.org/jobs'};
+const shot={id:'a',seconds:3,prompt:'sample'};
+const req={profile:'studio',requestId:'req',input:{shots:[shot]}};
+test('config CAS, ownership, duplicate and changed input, progress, cancel and restart',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const events:unknown[]=[];
+  const q=createJobCoordinator(db,e=>events.push(e));
+  assert.throws(()=>q.propose(scope,req));
+  const c=q.configure(scope,config,0);
+  assert.throws(()=>q.configure(scope,config,0));
+  const job=q.propose(scope,req);
+  assert.equal(job.cost,15);
+  assert.equal(q.propose(scope,req).id,job.id);
+  assert.throws(()=>q.propose(scope,{...req,input:{shots:[{...shot,prompt:'different'}]}}));
+  assert.throws(()=>q.get({...scope,conversationId:'other'},job.id));
+  assert.throws(()=>q.approve(scope,job.id,job.revision,14));
+  const active=q.approve(scope,job.id,job.revision,15);
+  assert.equal(active.state,'running');
+  const next=q.propose(scope,{...req,requestId:'other'});
+  assert.throws(()=>q.approve(scope,next.id,next.revision,15),/预算/);
+  assert.throws(()=>q.remove(scope,c.id,c.revision));
+  q.progress(scope,job.id,'shots',1,2);
+  assert.throws(()=>q.cancel(scope,job.id,job.revision));
+  const rebooted=createJobCoordinator(db,()=>{});
+  assert.equal(rebooted.get(scope,job.id).state,'reconciliation_required');
+  assert.throws(()=>rebooted.approve(scope,next.id,next.revision,15));
+  assert.ok(events.length>=4);
+  assert.ok(!JSON.stringify(events).includes(shot.prompt));
+});
+test('confirmed charge is settled once, revoked config and illegal states reject',t=>{
+  const db=new DatabaseSync(':memory:'); t.after(()=>db.close());
+  const q=createJobCoordinator(db,()=>{});
+  const c=q.configure(scope,config,0);
+  const a=q.propose(scope,req);
+  q.approve(scope,a.id,a.revision,a.cost);
+  const done=q.finish(scope,a.id,'succeeded',15,['file']);
+  assert.equal(q.finish(scope,a.id,'succeeded',15,['file']).revision,done.revision);
+  assert.throws(()=>q.finish(scope,a.id,'succeeded',1,['file']));
+  assert.throws(()=>q.cancel(scope,a.id,done.revision));
+  const b=q.propose(scope,{...req,requestId:'alternate'});
+  q.configure(scope,{...config,enabled:false},c.revision);
+  assert.throws(()=>q.approve(scope,b.id,b.revision,b.cost));
+  assert.equal(q.list({...scope,project:'foreign'}).length,0);
+});
+test('geometry has no external budget or service identity and cannot write arbitrary output paths',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const q=createJobCoordinator(db,()=>{});
+  const geometry={id:'desk',plugin:'sculta' as const,enabled:true,limit:0,rate:0};
+  assert.throws(()=>q.configure(scope,{...geometry,endpoint:config.endpoint},0));
+  assert.throws(()=>q.configure(scope,{...geometry,secret:'plaintext'} as typeof geometry,0));
+  q.configure(scope,geometry,0);
+  const request={profile:'desk',requestId:'x',input:{code:'box(1,1,1)'}};
+  assert.throws(()=>q.propose(scope,{...request,input:{...request.input,path:'bad'}}));
+  const job=q.propose(scope,request);
+  q.approve(scope,job.id,job.revision,0);
+  assert.equal(q.get(scope,job.id).state,'running');
+  const restart=createJobCoordinator(db,()=>{});
+  assert.equal(restart.get(scope,job.id).state,'interrupted');
+});

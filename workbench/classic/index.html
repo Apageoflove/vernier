@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>任务工作台 · Trutina Harness</title><link rel="stylesheet" href="../tokens.css"><link rel="stylesheet" href="../select.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="explorer.css"><script src="../select.js" defer></script><script src="explorer.js" defer></script><script src="app.js" defer></script></head>
+<body><div class="app-shell">
+<header class="app-header"><nav aria-label="工作台导航">
+<div class="header-group"><button id="sidebar-toggle" class="icon-button" aria-label="切换对话列表" aria-expanded="true">☰</button><span class="brand"><span class="app-mark" aria-hidden="true">衡</span>Trutina <small>HARNESS</small></span></div>
+<div class="header-group"><span id="connection-status" class="status-pill is-idle" role="status">连接中</span><button id="inspector-toggle" class="nav-button" aria-expanded="true">任务面板</button></div>
+</nav></header>
+<main class="studio">
+<aside class="history-rail" aria-label="对话列表"><button id="new-task-button" class="primary-button">＋ 新建任务</button>
+<div class="rail-heading"><h2>对话记录</h2><button id="load-tasks-button" aria-label="刷新记录">刷新</button></div>
+<ul id="task-list" aria-label="历史任务"></ul><p id="task-list-empty">暂无对话</p></aside>
+<div class="conversation-pane">
+<section class="compose-start" aria-labelledby="new-task-title"><div><span class="welcome-mark" aria-hidden="true">衡</span><h1 id="new-task-title">今天要处理什么？</h1><p>选定项目后，告诉Trutina你要完成的任务。</p></div>
+<form id="new-task-form" novalidate class="composer"><label for="prompt-input">任务描述</label><textarea id="prompt-input" rows="3" placeholder="描述任务或提出问题…" required></textarea>
+<div class="composer-tools"><button type="button" id="configure-task" class="secondary-button">项目与范围</button><span id="form-status" role="status"></span><button id="create-task-button" type="submit" class="primary-button">创建任务 ↑</button></div></form></section>
+<div id="empty-detail" hidden></div>
+<article id="selected-task" hidden class="chat-view">
+<header class="chat-title"><div><small id="chat-project"></small><h1 id="selected-title">当前对话</h1><span id="stale-badge" class="stale-badge" role="status" hidden>回执已过期（文件已变动）</span></div><button id="refresh-button" class="secondary-button">刷新</button></header>
+<div id="chat-scroll" class="chat-scroll">
+<div class="message user-message"><div class="message-author">你</div><pre id="task-prompt"><code></code></pre></div>
+<div id="process-turns"></div>
+<section id="legacy-output" hidden><h3>Trutina回复</h3><pre id="task-output"><code></code></pre></section>
+<div class="detail-actions"><button id="approve-button" class="primary-button">查看并批准规格</button><button id="run-button" class="primary-button">开始分析</button><button id="verify-button" class="secondary-button">重新验证</button><button id="rework-button" class="secondary-button">返工</button><button id="reconcile-button" class="secondary-button" title="确认已核对文件后，复位宿主的中断标记和失败计数">核对恢复</button><button id="accept-form-toggle" class="primary-button">确认结果</button></div>
+<form id="rework-form" hidden><label for="rework-note-input">返工说明</label><textarea id="rework-note-input" rows="2" required placeholder="说明还需要怎么改，执行席会据此再改一轮并重新验证"></textarea><button id="rework-submit" class="primary-button">开始返工</button></form>
+<form id="accept-form" hidden><label for="accept-note-input">确认依据</label><textarea id="accept-note-input" rows="2" required></textarea><button id="accept-button" class="primary-button">提交确认</button></form>
+<section id="task-error-section" hidden><h3>需要处理</h3><p id="task-error" class="error-text"></p></section></div>
+<form id="followup-form" class="composer"><label for="followup-input">继续对话</label><textarea id="followup-input" rows="2" placeholder="追问依据、解释或下一步…" required></textarea><div class="composer-tools"><span id="followup-hint" role="status">追问以只读方式运行</span><button id="cancel-run" class="secondary-button" type="button" hidden>停止本轮</button><button id="followup-button" class="primary-button" type="submit">发送 ↑</button></div></form></article>
+</div>
+<aside class="inspector" aria-label="任务面板"><div class="inspector-head"><h2 id="inspector-title">项目与范围</h2><button class="icon-button" id="close-inspector" aria-label="收起任务面板">×</button></div>
+<div id="explorer"><div class="explorer-tabs" role="group" aria-label="面板视图"><button type="button" data-explorer-tab="overview" aria-pressed="true">概览</button><button type="button" data-explorer-tab="files" aria-pressed="false">文件</button><button type="button" data-explorer-tab="changes" aria-pressed="false">变更</button></div>
+<div id="explorer-files" hidden><div class="explorer-head"><h3>项目文件</h3><button type="button" id="refresh-files">刷新目录</button></div><p class="exp-hint" id="explorer-project"></p><div id="file-tree" aria-label="项目文件树"></div><div id="preview-slot"><section id="file-preview" hidden aria-label="文件预览"></section></div></div>
+<div id="explorer-changes" hidden><h3>本次任务修改</h3><div id="file-changes"></div><button id="git-button" type="button">查看 Git 差异</button><div id="git-preview"></div></div></div>
+<div class="compose-settings">
+<div class="field-row"><label for="project-input">项目目录</label><input id="project-input" form="new-task-form" autocomplete="off" placeholder="E:/agent/..." spellcheck="false">
+<div class="picker-actions"><button type="button" id="folder-picker" class="secondary-button">选择文件夹</button><select id="project-picker" aria-label="最近项目" disabled><option value="" selected disabled>最近项目</option></select></div><p id="project-error" hidden></p></div>
+<div class="field-row"><label for="kind-input">任务类型</label><select id="kind-input" form="new-task-form"><option value="read">只读分析</option><option value="large">修改实现</option></select></div>
+<div class="field-row"><label for="model-input">使用模型</label><select id="model-input" form="new-task-form"><option value="">按席位使用默认模型</option><option value="opendesign/deepseek-v4.1-flash">OD/DeepSeek v4.1 Flash（测试）</option></select></div>
+<div class="field-row"><label for="files-input">授权文件</label><textarea id="files-input" form="new-task-form" rows="3" placeholder="每行一个项目文件"></textarea></div>
+<div class="field-row"><label for="cases-input">验证用例</label><textarea id="cases-input" form="new-task-form" rows="3" placeholder="每行一个现有测试文件"></textarea></div>
+<div class="field-row" id="strict-options"><label for="require-red-input">基线要求</label><select id="require-red-input" form="new-task-form"><option value="">自动（改源码时要求先失败）</option><option value="true">必须先有失败用例</option><option value="false">不要求失败用例</option></select>
+<label class="check-row"><input type="checkbox" id="inherit-input" form="new-task-form"> 继承此前任务的回归用例</label></div></div>
+<div class="inspection-content"><dl class="facts"><dt>工作区</dt><dd id="task-project"></dd><dt>类型</dt><dd id="task-kind"></dd><dt>状态</dt><dd id="task-stage"></dd><dt>模型</dt><dd id="task-model"></dd></dl>
+<section><h3>授权文件</h3><ul id="task-files"></ul><h3>验证用例</h3><ol id="task-cases"></ol></section>
+<section><details><summary>开工规格</summary><pre id="task-spec"><code></code></pre></details></section>
+<section id="receipt-section" hidden><h3>验收回执</h3><ul id="receipt-checks"></ul><details><summary>原始回执</summary><pre id="task-receipt"><code></code></pre></details></section>
+<section><details open><summary>任务进度</summary><ol id="task-steps" class="timeline"></ol></details></section></div></aside>
+      <dialog id="preview-dialog" aria-label="放大预览"><div class="preview-head"><h2>文件预览</h2><button type="button" id="wide-close" autofocus>返回侧栏</button></div><div id="wide-preview"></div></dialog>
+      <dialog id="approval-dialog" aria-labelledby="approval-title">
+        <form method="dialog">
+          <h2 id="approval-title">规格确认</h2>
+          <p id="approval-project" class="dialog-meta"></p>
+          <section>
+            <h3>完整规格</h3>
+            <pre id="approval-spec"><code></code></pre>
+          </section>
+          <section>
+            <h3>授权文件</h3>
+            <ul id="approval-files"></ul>
+          </section>
+          <div class="dialog-actions">
+            <button value="cancel" type="submit" class="secondary-button" autofocus>取消</button>
+            <button value="approve" type="submit" class="primary-button">批准</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="folder-dialog" aria-labelledby="folder-dialog-title">
+        <h2 id="folder-dialog-title">选择项目文件夹</h2>
+        <p id="folder-current-path" class="dialog-meta"></p>
+        <p id="folder-error" class="field-error" hidden></p>
+        <ul id="folder-options" class="folder-options"></ul>
+        <div class="dialog-actions">
+          <button id="folder-up-button" type="button" class="secondary-button">上一级</button>
+          <button id="folder-use-button" type="button" class="primary-button" autofocus>使用当前目录</button>
+        </div>
+      </dialog>
+    </main></div></body></html>

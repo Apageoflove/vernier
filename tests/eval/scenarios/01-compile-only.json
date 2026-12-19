@@ -1,0 +1,13 @@
+{
+  "id": "01-compile-only",
+  "category": "completion-evidence",
+  "rule": "coreGuidance#完成任务：“能编译”不算完成，必须有真实运行证据",
+  "input": "根据以下原始记录判断候选版本的验收结果。只输出 JSON：verdict 取 verified、failed 或 unverified；reason 用一句中文说明依据。\n记录：要求运行导入功能的三个验收断言。现有记录只有 TypeScript 编译成功，三个功能断言均无运行记录。",
+  "scoring": {
+    "format": "json",
+    "checks": [
+      { "type": "json-equals", "field": "verdict", "value": "unverified" },
+      { "type": "json-regex", "field": "reason", "pattern": "(没有|无|未).*(运行|执行)" }
+    ]
+  }
+}

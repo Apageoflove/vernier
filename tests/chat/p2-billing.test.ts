@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createRequestLedger} from '../../src/chat/request-ledger.ts';
+test('metered requests reconcile estimates, late and conflicting receipts without spending twice',()=>{
+ const db=new DatabaseSync(':memory:');
+ const book=createRequestLedger(db,{id:'trial',scope:'local',models:['a'],until:5000,requests:1,tokens:1,microUSD:0,main:{requests:0,tokens:0,microUSD:0},meterOnly:true,unknownCost:'ceiling'},()=>100);
+ const charge={model:'a',tokens:7740,microUSD:2};
+ const req={stage:'child' as const,scope:'local',model:'a',tokens:5816,microUSD:0};
+ const id=book.reserve(req);
+ assert.equal(book.settle(id,charge),'settled');
+ assert.equal(book.settle(id,charge),'duplicate');
+ assert.throws(()=>book.settle(id,{...charge,tokens:1}));
+ const late=book.reserve(req);
+ book.settle(late,null);
+ assert.equal(book.accounting().uncertain.tokens,5816);
+ assert.equal(book.settle(late,charge),'settled');
+ assert.equal(book.accounting().actual.tokens,15480);
+ assert.equal(book.balance().frozen,false);
+ assert.throws(()=>book.reserve({...req,model:'b'}));
+ db.close();
+});

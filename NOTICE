@@ -1,0 +1,38 @@
+VERNIER
+Copyright 2026 VERNIER contributors
+
+Original project code is distributed under the Apache License, Version 2.0.
+Third-party components retain their respective terms. The following notices
+and license texts are part of this source distribution.
+
+Agent profiles, skills and prompts
+  src/chat/NOTICE-zcode.md                       ZCode, Apache-2.0
+  src/chat/agents/NOTICE.md                      Profile sources, revisions and modifications
+  src/chat/prompts/NOTICE-hermes.md              Hermes Agent, MIT
+  src/chat/bundled-skills/NOTICE.md              Skill sources and modifications
+  src/chat/bundled-skills/humanizer-zh/LICENSE   Humanizer-zh, MIT
+  licenses/cookbooks.txt                         Anthropic Cookbooks, MIT
+  licenses/deepseek.txt                          DeepSeek Harness, MIT
+  licenses/codex-notice.txt                      Upstream Codex notice
+
+The Apache-2.0 text in LICENSE also accompanies the modified material from
+ZCode, Anthropic plugins, OpenAI Codex and Google Gemini CLI identified in
+the notices above. Upstream references to local research notes and archive
+paths describe provenance. Those archives are not included.
+
+Browser, parser and plugins
+  src/chat/vendor/acorn.LICENSE                  Acorn
+  src/plugins/miniapps/timezone-guard/LICENSE    Timezone Guard
+  workbench/NOTICE-dsh.md                        DeepSeek Harness
+  workbench/vendor/LICENSE-dompurify.txt         DOMPurify
+  workbench/vendor/LICENSE-highlightjs.txt       highlight.js
+  workbench/vendor/LICENSE-marked.txt            Marked
+  licenses/svelte.txt                            Svelte
+  licenses/clsx.txt                              clsx
+  licenses/devalue.txt                           devalue
+  licenses/esm-env.txt                           esm-env
+
+The inventory in workbench/assets/marketplace/NOTICE.md describes the
+original artwork. This distribution uses built-in category glyphs in its
+place. It does not include the third-party service logos listed there.
+Model weights, external services, Pi and Electron are obtained separately.

@@ -1,0 +1,33 @@
+/** Reconnect the production sink over a real event bus without exporting input or payload bytes. */
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createEventBus} from '../../src/chat/events.ts';
+import {createExtensionHost} from '../../src/runtime/extension-host.ts';
+import {observationSink} from '../../src/chat/observation-sink.ts';
+test('safe observer catches up within the ring, reports overflow, and disconnects on disposal',async()=>{
+  const bus=createEventBus({capacity:3});
+  const sink=observationSink(bus);
+  const first=createExtensionHost({bus});
+  first.register(sink.definition);
+  await first.start();
+  const emit=(privateEvent=false)=>bus.emit({type:'notification',title:'SECRET_TITLE',body:'private raw bytes',level:'warning',visibility:privateEvent?'private':'session'});
+  emit();emit(true);
+  assert.equal(sink.snapshot().counts.notification,1);
+  assert.doesNotMatch(JSON.stringify(sink.snapshot()),/SECRET_TITLE|private raw bytes/);
+  await first.dispose();
+  emit();
+  assert.equal(sink.snapshot().counts.notification,1);
+  const second=createExtensionHost({bus});
+  second.register(sink.definition);
+  await second.start();
+  assert.equal(sink.snapshot().counts.notification,2);
+  assert.equal(sink.snapshot().gaps,0);
+  await second.dispose();
+  for(let i=0;i<5;i++)emit();
+  const third=createExtensionHost({bus});
+  third.register(sink.definition);await third.start();
+  assert.equal(sink.snapshot().counts.notification,5);
+  assert.equal(sink.snapshot().gaps,1);
+  await third.dispose();
+  assert.equal(sink.snapshot().online,false);
+});

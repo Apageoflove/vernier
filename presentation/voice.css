@@ -1,0 +1,94 @@
+/* Keep the outer rail stable while the transcript and RMS scale update. */
+#composer-wrap #composer .composer-bar.voice-bar{display:flex;justify-content:space-between;align-items:center;--hit:32px;--control:32px;gap:8px;min-width:0}
+#composer-wrap #composer .composer-bar.voice-bar > :is(.bar-left,.bar-right){display:flex;align-items:center;gap:8px;min-width:0;width:auto;margin:0}
+#composer-wrap #composer .composer-bar.voice-bar > .bar-left{flex:0 0 auto;justify-content:flex-start}
+#composer-wrap #composer .composer-bar.voice-bar > .bar-right{flex:0 1 auto;justify-content:flex-end}
+#composer-wrap #composer .voice-bar :is(.bar-left,.bar-right)>button[data-action]:not([hidden]){width:32px;height:32px;min-width:32px;padding:0;flex:0 0 32px;display:inline-flex;align-items:center;justify-content:center;border-radius:9px;color:var(--text-2)}
+#composer-wrap #composer .voice-bar :is(.bar-left,.bar-right)>button[data-action]:not(:disabled):hover,#composer-wrap #composer .voice-bar #voice-mic[aria-pressed=true]{background:var(--fill-2);color:var(--text-1)}
+#composer-wrap #composer .voice-bar .bar-right>button[data-action=send]:not([hidden]),#composer-wrap #composer .voice-bar .bar-right>button[data-action=stop]:not([hidden]){color:var(--text-1)}
+[data-presentation] #composer-wrap #composer .voice-bar :is(.bar-left,.bar-right)>button:is(#chip-model,#thinking-menu)[data-action]:not([hidden]){width:auto;flex:0 1 auto;gap:5px;background:var(--surface-hover);padding-inline:8px;max-width:154px}
+[data-presentation] #composer-wrap #composer .voice-bar .bar-left>button#thinking-menu[data-action]:not([hidden]){max-width:74px}
+#composer-wrap #composer .voice-divider{display:block;flex:0 0 1px;height:16px;background:color-mix(in srgb,var(--text-3) 32%,transparent)}
+#composer-wrap #composer .voice-bar[data-tight=true] .voice-divider{display:none}
+#composer-wrap #composer .voice-bar[data-tight=true] .route-caret,#composer-wrap #composer .voice-bar[data-tight=true] .effort-meter{display:none}
+#composer-wrap #composer .voice-covered{opacity:0!important}
+#composer-wrap #composer .voice-mirror{position:absolute;z-index:1;pointer-events:none;overflow:hidden;color:var(--text-1);background:transparent}
+#composer-wrap #composer .voice-partial{color:var(--text-3)}
+#composer-wrap #composer .voice-note{color:var(--text-3);font-size:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:24px;margin-bottom:6px;font-variant-numeric:tabular-nums}
+#composer-wrap #composer .voice-note button{background:none;color:var(--text-1);padding:3px 6px;border:none}
+#composer-wrap #composer .voice-signal{display:flex;gap:2px;height:14px;align-items:center}
+#composer-wrap #composer .voice-signal i{width:2px;border-radius:1px;background:var(--text-2)}
+#voice-pop{position:fixed;inset:auto;margin:0;width:min(360px,calc(100vw - 24px));padding:18px;max-height:75vh;overflow:auto;border-radius:16px;background:var(--surface-overlay);color:var(--text-1);box-shadow:0 12px 50px #0003;border:1px solid var(--line)}
+.voice-usage,.voice-stat{font-variant-numeric:tabular-nums}
+.voice-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.voice-stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-block:18px}
+#voice-pop .voice-stat{grid-template-columns:repeat(3,1fr);gap:6px}
+.voice-stat div{display:grid;gap:4px}
+.voice-stat b{font-size:15px;font-weight:550;color:var(--text-1)}
+.voice-usage small,.voice-stat span,.voice-usage code{font-size:11px;color:var(--text-3)}
+.voice-usage progress{appearance:none;accent-color:var(--text-2);width:100%;height:6px;margin:8px 0;border:0}
+.voice-usage progress::-webkit-progress-bar{background:var(--fill-2);border-radius:4px}
+.voice-usage progress::-webkit-progress-value{background:var(--text-2);border-radius:4px}
+#voice-pop .btn{margin-top:14px;width:100%}
+#composer-wrap #composer .voice-bar [data-action=mention],#composer-wrap #composer .voice-bar [data-action=slash]{font:550 17px/1 system-ui}
+#composer-wrap #composer .voice-bar #voice-usage svg,#composer-wrap #composer .voice-bar #voice-mic svg{height:17px;width:17px}
+#composer-wrap #composer .voice-bar #composer-tools button[data-action]:not([hidden]){display:flex;gap:8px;align-items:center}
+#composer-wrap #composer .voice-bar #composer-tools .chip[hidden]{display:none}
+#composer-wrap #composer .voice-bar[data-mini=true] :is(.bar-left,.bar-right){gap:4px}
+#composer-wrap #composer .voice-bar[data-mini=true]{gap:4px}
+
+
+/* The side rail, canvas and raised groups use the same three surfaces as the workbench. */
+html dialog.settings{--rail-tone:#e6e9ee;--canvas-tone:#f1f3f6;--group-tone:#fafbfd;--hair:color-mix(in srgb,var(--text-3) 15%,transparent);background:var(--canvas-tone);font-variant-numeric:tabular-nums}
+html[data-theme=dark] dialog.settings{--rail-tone:#09090b;--canvas-tone:#101013;--group-tone:#17171b;color-scheme:dark}
+html body dialog.settings .set-side{background:var(--rail-tone);border-right:1px solid var(--hair);padding:22px 14px}
+html body dialog.settings :is(.set-main,.set-content,.set-top){background:var(--canvas-tone)}
+html body dialog.settings .set-title{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.voice-brand{font:550 10px/1 system-ui;letter-spacing:.17em;display:inline-flex;align-items:center;gap:6px}
+.voice-brand img{height:16px;width:16px}
+[data-theme=dark] .voice-brand img{filter:brightness(0) invert(1)}
+html body dialog.settings .set-nav-item{min-height:34px;border-radius:8px;padding:7px 12px}
+html body dialog.settings .set-nav-item.active{background:var(--group-tone);color:var(--text-1);box-shadow:0 1px 2px #0001}
+html body dialog.settings .set-content .set-card{padding:18px 20px;margin:0 0 18px;background:var(--group-tone);border:1px solid var(--hair);border-radius:14px;box-shadow:0 2px 5px #00000004;min-width:0}
+html body dialog.settings .set-content .set-card .set-card{padding:12px 0;margin:0;border:0;box-shadow:none}
+html body dialog.settings .set-content .set-card>h3{margin:0 0 14px;font-size:14px;font-weight:600}
+html body dialog.settings .set-content .set-row{min-height:42px;padding-block:9px;gap:16px;align-items:center}
+html body dialog.settings :is(input:not([type=checkbox],[type=radio],[type=file]),select,.btn,.icon-btn,.select-trigger){box-sizing:border-box;height:34px;min-height:34px;font-variant-numeric:tabular-nums}
+html body dialog.settings :is(input.input,select.input,textarea.input,.select-trigger){border-radius:8px;border:1px solid var(--hair);background:var(--canvas-tone);color:var(--text-1)}
+/* Transparent borders extend the hit area without enlarging the visible track. */
+html body dialog.settings .switch{flex:none;outline-offset:2px}
+html body dialog.settings .set-content .set-row input.switch[type=checkbox][role=switch]{width:34px;min-width:34px;height:34px;box-sizing:border-box;border-block:7px solid transparent;border-radius:10px / 17px;background-clip:padding-box}
+html body dialog.settings .set-content .set-row input.switch[type=checkbox][role=switch]::before{width:14px;height:14px;top:3px;left:3px}
+html body dialog.settings .switch:focus-visible{outline:2px solid var(--text-2)}
+.voice-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:14px;margin-block:18px}
+.voice-fields label,.voice-settings .field,.voice-record{display:grid;gap:7px;min-width:0;color:var(--text-2);font-size:13px}
+.voice-settings .field{margin-block:14px}
+.voice-fields .input,.voice-settings .input{width:100%;min-width:0}
+.voice-settings .set-row{display:flex;justify-content:space-between}
+.voice-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.voice-feedback{position:sticky;top:0;z-index:5;background:var(--rail-tone);padding:12px;border-radius:10px;margin-bottom:12px;overflow-wrap:anywhere}
+.voice-record{padding-block:12px;border-bottom:1px solid var(--hair)}
+.voice-record small{color:var(--text-3)}
+@media(max-width:740px){
+  html body dialog.settings .set-content .set-card{padding:14px}
+  html body dialog.settings .set-side{padding:10px}
+  .voice-brand{display:none}
+}
+
+#composer-wrap #composer .voice-bar .bar-right .web-routes{flex:0 1 auto;margin:0;min-width:0;justify-content:flex-end;gap:8px}
+#composer-wrap #composer .voice-bar .web-routes>button:is(#chip-model,#thinking-menu)[data-action]:not([hidden]){width:auto;flex:0 1 auto;min-width:32px;gap:4px;padding-inline:6px;max-width:154px}
+#composer-wrap #composer .voice-bar .web-routes>button#thinking-menu[data-action]:not([hidden]){max-width:74px}
+
+#composer-wrap #composer .voice-bar[data-tight=true] .bar-right .web-routes{flex:1 1 0;width:0;min-width:72px}
+#composer-wrap #composer .voice-bar[data-tight=true] .bar-right{flex:1 1 0}
+#composer-wrap #composer .voice-bar[data-tight=true] .web-routes>button:is(#chip-model,#thinking-menu)[data-action]:not([hidden]){min-width:32px;flex:1 1 0;padding-inline:4px}
+#composer-wrap #composer .voice-bar .bar-right .web-routes>button .route-label{min-width:0}
+
+#composer-wrap #composer .voice-bar .bar-right > :is(#btn-send,#btn-stop):not([hidden]){height:32px;width:32px;min-height:32px;min-width:32px}
+#composer-wrap #composer .voice-bar .bar-right > #btn-composer-tools{order:0}
+#composer-wrap #composer .voice-bar .bar-right > #voice-mic[aria-pressed=true]{background:var(--fill-2);color:var(--text-1)}
+#composer-wrap #composer .voice-bar .bar-right > #voice-mic:focus-visible{outline:2px solid var(--text-2);outline-offset:2px}
+
+/* The assistant has a read-only access panel, never a second coding permission menu. */
+#composer-wrap #composer .voice-bar #chip-permission[hidden]{display:none}
+[data-presentation] #chat .assistant-empty .home-actions{justify-content:flex-end;max-width:800px;justify-self:center;gap:8px;flex-wrap:wrap}

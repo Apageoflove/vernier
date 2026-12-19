@@ -1,0 +1,32 @@
+{
+  "id": "readme-routing",
+  "title": "把分派模式写进 README",
+  "request": "更新 README 说明当前的分派模式",
+  "spec": "任务规格（三个分派臂拿到完全相同的一份）：\n1. 在 README.md 里说明当前的分派模式，正文必须出现「分派模式」四个字，并写明开关 `chat:expert-route-mode` 及其三种模式 `off`、`shadow`、`auto`。\n2. 新建 tests/chat/readme-routing.test.ts，用 node:test 读 README.md 并断言正文含「分派模式」。\n3. 只改这两个文件，不要动其它文件。\n4. 运行 node --test tests/chat/readme-routing.test.ts，把真实输出贴进报告。",
+  "files": ["README.md"],
+  "expectedExpert": "docs",
+  "manualExpert": "docs",
+  "singleExpert": "general-purpose",
+  "note": "离线演练用参考改动比较分派选择；真实运行时三臂拿到同一份 spec，模型自己写实现与测试，验收在沙箱外做。",
+  "fixture": {
+    "README.md": "# Trutina\n"
+  },
+  "patches": {
+    "docs": {
+      "README.md": "# Trutina\n\n分派模式由 `chat:expert-route-mode` 控制：`off` 关闭分派路由，`shadow` 记录建议，`auto` 在满足宿主策略时自动分派。\n",
+      "tests/chat/readme-routing.test.ts": "import assert from \"node:assert/strict\";\nimport { readFileSync } from \"node:fs\";\nimport { test } from \"node:test\";\n\ntest(\"README 说明了分派模式\", () => {\n  assert.match(readFileSync(new URL(\"../../README.md\", import.meta.url), \"utf8\"), /分派模式/);\n});\n"
+    },
+    "general-purpose": {
+      "README.md": "# Trutina\n",
+      "tests/chat/readme-routing.test.ts": "import assert from \"node:assert/strict\";\nimport { readFileSync } from \"node:fs\";\nimport { test } from \"node:test\";\n\ntest(\"README 说明了分派模式\", () => {\n  assert.match(readFileSync(new URL(\"../../README.md\", import.meta.url), \"utf8\"), /分派模式/);\n});\n"
+    },
+    "technical-writer": {
+      "README.md": "# Trutina\n",
+      "tests/chat/readme-routing.test.ts": "import assert from \"node:assert/strict\";\nimport { readFileSync } from \"node:fs\";\nimport { test } from \"node:test\";\n\ntest(\"README 说明了分派模式\", () => {\n  assert.match(readFileSync(new URL(\"../../README.md\", import.meta.url), \"utf8\"), /分派模式/);\n});\n"
+    }
+  },
+  "verify": {
+    "command": ["node", "--disable-warning=ExperimentalWarning", "--test", "--test-timeout=8000", "tests/chat/readme-routing.test.ts"]
+  },
+  "verifier": "readme-routing"
+}

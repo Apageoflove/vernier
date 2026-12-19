@@ -1,0 +1,14 @@
+﻿node_modules/
+.tmp/
+desktop/dist/
+desktop/node_modules/
+
+
+# Local sessions and build outputs
+/.local/
+/.harness/
+.env
+.env.*
+*.sqlite*
+*.log
+/src/chat/memory-index-notify.exe

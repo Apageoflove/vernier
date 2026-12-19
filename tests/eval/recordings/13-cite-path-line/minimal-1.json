@@ -1,0 +1,4 @@
+{
+  "text": "{\"file\":\"src/math/add.ts\",\"location\":\"src/math/add.ts:2\",\"fix\":\"修改计算公式。\"}",
+  "reason": "stop"
+}

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>VERNIER</title>
+<link rel="stylesheet" id="hljs-theme" href="/vendor/hljs-light.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/select.css">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/components.css">
+<link rel="stylesheet" href="/workspaces.css">
+<link rel="stylesheet" href="/assistant.css">
+<link rel="stylesheet" href="/automation.css">
+<link rel="stylesheet" href="/insights.css">
+<link rel="stylesheet" href="/research.css">
+<link rel="stylesheet" href="/plugins.css">
+<link rel="stylesheet" href="/motion.css">
+<link rel="stylesheet" href="/prompt-draft.css">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<script src="/vendor/marked.umd.js" defer></script>
+<script src="/vendor/purify.min.js" defer></script>
+<script src="/vendor/highlight.min.js" defer></script>
+<script src="/api.js" defer></script>
+<script src="/ui.js" defer></script>
+<script src="/fault-replay.js" defer></script>
+<script src="/motion.js" defer></script>
+<script src="/select.js" defer></script>
+<script src="/research-view.js" defer></script>
+<script src="/projects.js" defer></script>
+<script src="/workspaces.js" defer></script>
+<script src="/sidebar.js" defer></script>
+<script src="/panels.js" defer></script>
+<link rel="stylesheet" href="/ordered-composer.css">
+<script src="/stats.js" defer></script>
+<script src="/knowledge-originals.js" defer></script>
+<script src="/rag.js" defer></script>
+<link rel="stylesheet" href="/workspace.css">
+<script src="/workspace.js" defer></script>
+<link rel="stylesheet" href="/usage-center.css">
+<script src="/assistant.js" defer></script>
+<script src="/shortcuts.js" defer></script>
+<script src="/run-why.js" defer></script>
+<script src="/automation-rules.js" defer></script>
+<script src="/automation.js" defer></script>
+<script src="/work-items.js" defer></script>
+<script src="/insights.js" defer></script>
+<script src="/insights-health.js" defer></script>
+<script src="/insights-cost.js" defer></script>
+<script src="/insights-skills.js" defer></script>
+<script src="/insights-retro.js" defer></script>
+<script src="/insights-profile.js" defer></script>
+<script src="/insights-rules.js" defer></script>
+<link rel="stylesheet" href="/presentation.css">
+<link rel="stylesheet" href="/isolated-plugins.css">
+<script src="/presentation.js" defer></script>
+<script src="/app.js" defer></script>
+<script src="/desktop-bridge.js" defer></script>
+<script src="/select-init.js" defer></script>
+<script src="/isolated-plugins.js" defer></script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar" aria-label="工作台侧栏">
+    <div class="sidebar-top">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <polygon points="5.5,6.5 8.5,6.5 17.5,25.5 14.5,25.5" fill="currentColor"/>
+  <rect x="20.5" y="12.5" width="1.5" height="13" fill="currentColor" fill-opacity="0.72"/>
+  <rect x="23.5" y="6.5" width="3" height="3" fill="currentColor"/>
+</svg></span><span class="brand-name">VERNIER</span></div>
+      <button type="button" class="icon-btn" id="btn-desktop-update" title="本地更新" aria-label="本地更新" hidden><span data-icon="refresh"></span></button>
+      <button type="button" class="icon-btn" id="btn-collapse-left" title="收起侧栏 (Ctrl+B)" aria-label="收起侧栏" aria-controls="sidebar"><span data-icon="sidebar"></span></button>
+    </div>
+    <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="模式">
+      <button type="button" role="radio" data-mode="coding" aria-checked="true" title="编程模式 (Ctrl+1)"><span data-icon="terminal"></span>Coding</button>
+      <button type="button" role="radio" data-mode="assistant" aria-checked="false" tabindex="-1" title="Bunny 助手模式 (Ctrl+2)"><span data-icon="bot"></span>Bot</button>
+    </div>
+    <button type="button" class="new-chat" id="btn-new" title="新对话 (Ctrl+N)"><span data-icon="edit"></span><span>New Thread</span><kbd>Ctrl N</kbd></button>
+    <nav class="sidebar-navigation" aria-label="工作台导航">
+      <button type="button" class="sidebar-destination" id="btn-control-center" aria-controls="automation-view">
+        <span data-icon="list"></span><span>Console</span><span data-icon="chevron-right"></span>
+      </button>
+
+      <button type="button" class="sidebar-destination" id="btn-knowledge" aria-label="知识库" title="知识库" aria-controls="knowledge-view">
+        <span data-icon="folder"></span><span>Vault</span><span data-icon="chevron-right"></span>
+      </button>
+      <button type="button" class="sidebar-destination" id="btn-artifact-library" aria-haspopup="dialog" hidden>
+        <span data-icon="file"></span><span>Artifacts</span><span data-icon="chevron-right"></span>
+      </button>
+      <button type="button" class="sidebar-destination" id="btn-plugins" aria-controls="plugins-view">
+        <span data-icon="grid"></span><span>Modules</span><span data-icon="chevron-right"></span>
+      </button>
+    </nav>
+    <div class="search-box">
+      <span data-icon="search"></span>
+      <input id="search" type="search" placeholder="Search" aria-label="搜索对话" autocomplete="off" spellcheck="false">
+      <kbd title="快速切换 (Ctrl+K)">Ctrl K</kbd>
+    </div>
+    <nav class="conv-list" id="conv-list" aria-label="对话"></nav>
+    <div class="workspace-launchers">
+      <button class="btn" type="button" id="btn-workspaces" aria-haspopup="dialog"><span data-icon="worktree"></span>Worktree</button>
+      <button class="btn" type="button" id="btn-remote-hosts" aria-haspopup="dialog"><span data-icon="remote-host"></span>Remote</button>
+    </div>
+    <div class="sidebar-foot">
+      <span class="conn" id="conn" role="status"><i class="conn-dot"></i><span id="conn-text">连接中</span></span>
+      <button type="button" id="build-fingerprint" class="build-fingerprint" aria-haspopup="dialog" hidden></button>
+      <span class="foot-actions">
+        <button type="button" class="icon-btn" id="btn-insights" disabled aria-controls="insights-view" title="我的 VERNIER" aria-label="我的 VERNIER"><span data-icon="sparkle"></span></button>
+        <button type="button" class="icon-btn" id="btn-about" popovertarget="about-harness" title="关于VERNIER" aria-label="关于VERNIER"><span data-icon="info"></span></button>
+        <button type="button" class="icon-btn" id="btn-settings" title="设置 (Ctrl+,)" aria-label="设置"><span data-icon="settings"></span></button>
+      </span>
+    </div>
+  </aside>
+  <div class="resizer" id="resize-left" role="separator" aria-orientation="vertical" aria-label="调整对话列表宽度" tabindex="0"></div>
+  <main class="center" id="center">
+    <header class="topbar">
+      <button type="button" class="icon-btn" id="btn-open-left" title="展开侧栏 (Ctrl+B)" aria-label="展开侧栏" aria-controls="sidebar" hidden><span data-icon="sidebar"></span></button>
+      <div class="topbar-title">
+        <h1 id="conv-title">新对话</h1>
+        <span id="conv-project" class="topbar-project"></span>
+      </div>
+      <div class="topbar-actions">
+        <div class="workbench-view-tabs" role="tablist" aria-label="工作台视图">
+          <button class="btn" type="button" id="chat-tab" role="tab" aria-selected="true" aria-controls="chat-view">对话</button>
+          <button class="btn" type="button" id="automation-tab" role="tab" aria-selected="false" aria-controls="automation-view" tabindex="-1">中台</button>
+        </div>
+        <button type="button" class="icon-btn" id="btn-toggle-right" title="详情面板 (Ctrl+Alt+B)" aria-label="切换详情面板" aria-pressed="false"><span data-icon="panel-right"></span></button>
+      </div>
+    </header>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div id="chat-view" role="tabpanel" aria-labelledby="chat-tab">
+    <div class="chat-scroll" id="chat-scroll">
+      <div class="chat-inner" id="chat" aria-live="polite"></div>
+    </div>
+    <button type="button" class="to-bottom" id="to-bottom" aria-label="回到底部" title="回到底部" hidden><span data-icon="arrow-down"></span></button>
+    <div class="composer-wrap" id="composer-wrap">
+    </div>
+    <footer id="chat-status" aria-label="检测与会话统计">
+      <button type="button" class="chip" id="requirements-chip" aria-label="需求清单" title="需求清单" hidden><span data-icon="list"></span><span id="requirements-count"></span></button>
+      <span id="composer-disk-space" class="insights-status" role="status" hidden></span>
+    </footer>
+    </div>
+    <section id="knowledge-view" aria-labelledby="knowledge-title" hidden></section>
+    <section id="plugins-view" aria-labelledby="plugins-title" hidden></section>
+    <section id="automation-view" role="tabpanel" aria-labelledby="automation-tab" tabindex="0" hidden></section>
+    <section id="insights-view" aria-label="我的VERNIER" tabindex="-1" hidden></section>
+  </main>
+  <div class="resizer" id="resize-right" role="separator" aria-orientation="vertical" aria-label="调整详情面板宽度" tabindex="0"></div>
+  <aside class="panel" id="panel" aria-label="详情面板">
+    <div class="panel-tabs" role="tablist" aria-label="详情视图">
+      <button type="button" role="tab" data-tab="changes" aria-selected="true">变更</button>
+      <button type="button" role="tab" data-tab="files" aria-selected="false">文件</button>
+      <button type="button" role="tab" data-tab="agents" aria-selected="false">子代理</button>
+      <button type="button" id="tab-todo" role="tab" data-tab="todo" aria-selected="false">待办</button>
+      <button type="button" role="tab" data-tab="research" aria-selected="false">调研</button>
+      <span class="grow"></span>
+      <button type="button" class="icon-btn" id="btn-close-right" title="收起面板 (Ctrl+Alt+B)" aria-label="收起详情面板"><span data-icon="x"></span></button>
+    </div>
+    <section class="pane" id="pane-changes" data-pane="changes" role="tabpanel"></section>
+    <section class="pane" id="pane-files" data-pane="files" role="tabpanel" hidden></section>
+    <section class="pane" id="pane-agents" data-pane="agents" role="tabpanel" hidden></section>
+    <section class="pane" id="pane-todo" data-pane="todo" role="tabpanel" aria-labelledby="tab-todo" hidden></section>
+    <section class="pane" id="pane-research" data-pane="research" role="tabpanel" hidden></section>
+  </aside>
+</div>
+<section class="about" id="about-harness" popover role="dialog" aria-labelledby="about-title">
+  <header class="about-head">
+    <h2 id="about-title">VERNIER <span class="about-id" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <polygon points="5.5,6.5 8.5,6.5 17.5,25.5 14.5,25.5" fill="currentColor"/>
+  <rect x="20.5" y="12.5" width="1.5" height="13" fill="currentColor" fill-opacity="0.72"/>
+  <rect x="23.5" y="6.5" width="3" height="3" fill="currentColor"/>
+</svg></span></h2>
+    <button type="button" class="icon-btn" popovertarget="about-harness" popovertargetaction="hide" aria-label="关闭"><span data-icon="x"></span></button>
+  </header>
+  <p class="about-tag">本地编程与工作助手</p>
+  <details>
+    <summary>本地数据与对外连接</summary>
+    <p>对话、记忆和用量记录保存在运行VERNIER后端的主机上。</p>
+    <ul>
+      <li><strong>模型请求</strong>　聊天会把本轮所需的消息、引用文件内容和工具结果发给所用模型。后台回顾、定时任务和备用模型也可能发起请求，可在设置中查看相应配置。供应商的对话诊断会发送测试请求，可能计费。</li>
+      <li><strong>模型目录</strong>　工作台启动时和运行期间会刷新 Magpie 目录，默认网关位于后端主机的 127.0.0.1:3425。已启用的自定义供应商若未手填模型列表，还会按需向其查询目录。停用自定义供应商后，Magpie 仍会刷新。</li>
+      <li><strong>预算与账单</strong>　单轮 token 预算由后端检查，设为 0 可关闭提醒。Magpie 请求有响应编号且缺少服务商实报费用时，后端可查询网关用量记录并按编号核对费用。</li>
+      <li><strong>插件</strong>　在插件市场确认信任并启用后，发现工具或调用工具时可能连接所配置的服务。调用时会向插件传入该工具的参数，可在市场停用插件。</li>
+      <li><strong>消息频道</strong>　同时开启消息 bot 和对应频道后，Telegram 会轮询消息，飞书会建立长连接。频道消息和回复经对应平台传输，关闭频道可停止该连接。</li>
+      <li><strong>SSH 远程工作区</strong>　在桌面端选择并连接远程主机时，系统 SSH 客户端会建立隧道。此时对话和项目操作由所选主机上的后端处理。</li>
+    </ul>
+    <p>当前VERNIER应用源码中未发现独立上报使用统计或崩溃报告的遥测。所用模型、插件和频道服务各自处理收到的数据。</p>
+  </details>
+  <h3>VERNIER 的设计与实现</h3>
+  <!-- 历史章节索引保留 Trutina自己的做法 -->
+  <p class="about-note">兼容原有本地数据与会话。</p>
+  <ul>
+    <li>直接对话改代码，每轮改动都有检查点，可以按轮撤销；撤销前会检查文件之后有没有被你手工改过。</li>
+    <li>改了文件却没跑过检查，这一轮会标成“未验证”，不只听模型自己说。</li>
+    <li>系统目录永远不可写，VERNIER也不能改自己的设置和程序；推送、发布、发消息这类对外操作一律先问你。</li>
+    <li>模型列表从网关实时读取，任何服务商都能接入；中文界面，依赖走国内镜像。</li>
+    <li>需要逐步确认测试和授权范围时，可以切到严格模式。</li>
+  </ul>
+  <h3>从 Hermes 借鉴</h3>
+  <ul>
+    <li>长期记忆分成“关于你”和“工作经验”两份，带注入检测。</li>
+    <li>对话结束后后台回顾，把值得保留的内容写回记忆；每次回顾都有记录，可以逐条编辑、撤销。</li>
+    <li>历史会话全文搜索（中文可搜）、长对话压缩、定时任务和消息 bot。</li>
+  </ul>
+  <h3>从 ZCode 借鉴</h3>
+  <ul>
+    <li>探索、规划、实现、审查、验证等子代理；并行写入必须声明互不重叠的文件，越界写入会被拒绝。</li>
+    <li>三栏布局，工具、改动、审批、待办都用卡片展示；输入框用 @ 引用文件、用 / 选命令。</li>
+  </ul>
+  <p class="about-note">Hermes（MIT）和 ZCode（Apache-2.0）移植的内容保留了原版权声明。</p>
+</section>
+</body>
+</html>

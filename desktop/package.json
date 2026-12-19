@@ -1,0 +1,24 @@
+{
+  "name": "trutina-desktop",
+  "productName": "Trutina",
+  "version": "0.1.0",
+  "description": "Trutina 桌面版",
+  "author": { "name": "Trutina", "email": "trutina@localhost" },
+  "homepage": "http://127.0.0.1/",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "main.js",
+  "desktopName": "trutina.desktop",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "pack:win": "electron-builder --config electron-builder.config.cjs --win dir --x64",
+    "pack:local:win": "electron-builder --config electron-builder.config.cjs --win portable --x64",
+    "dist:win": "electron-builder --config electron-builder.config.cjs --win nsis dir --x64",
+    "dist:linux": "electron-builder --config electron-builder.config.cjs --linux deb AppImage --x64"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}

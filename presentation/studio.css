@@ -1,0 +1,242 @@
+/* Workbench chrome uses shared tokens; the graph occupies a separate track, never reparenting the editor. */
+[data-presentation] #app #resize-left:not(:hover,:focus-visible,.dragging){background:linear-gradient(to right,var(--sidebar) 0 4px,var(--bg) 4px)}
+[data-presentation] #app kbd{border:0;background:none;box-shadow:none;opacity:.78;font:11px var(--font-sans)}
+[data-presentation] #sidebar .workspace-launchers button{background:none;border:0;box-shadow:none;color:var(--fg-subtle);font-size:12px}
+[data-presentation] #sidebar :is(.workspace-launchers button,.sidebar-destination):hover{background:var(--surface-hover)}
+[data-presentation] #sidebar .sidebar-foot{border-top:0;padding:8px 12px 12px}
+/* Preserve the app’s verified, warning and forced-colour styles on the build identity. */
+[data-presentation] #center .topbar{height:54px;padding-inline:clamp(8px,2cqi,22px);border:0;background:var(--bg);box-shadow:none}
+[data-presentation] #center #conv-title{font-size:15px;font-weight:570;letter-spacing:.01em}
+[data-presentation] #center .workbench-view-tabs{background:none;border:0;border-radius:0;padding:0}
+[data-presentation] #center .workbench-view-tabs button{border:0;box-shadow:none;background:none;font-size:12px;color:var(--fg-subtle)}
+[data-presentation] #center .workbench-view-tabs button[aria-selected=true]{color:var(--fg);background:var(--surface-hover)}
+[data-presentation] #center #composer-wrap{padding-bottom:14px;background:none}
+[data-presentation] #center #composer #input{font-size:15px;line-height:1.55;padding-inline:3px}
+
+[data-presentation] #chat .md{line-height:1.8}
+[data-presentation] #chat .md pre,[data-presentation] #app .detail-pre{border:1px solid var(--line);border-radius:10px;background:var(--panel);line-height:1.68}
+[data-presentation] #app .panel-tabs{height:50px;border-color:var(--line)}
+[data-presentation] :is(#panel,#automation-view,#plugins-view,dialog) :is(.card,.box,.settings-group,.change-card,.stat-card,.section-card){background:transparent;border-color:var(--line);box-shadow:none;border-radius:10px}
+[data-presentation] dialog{border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow-xl)}
+[data-presentation] dialog::backdrop{background:var(--backdrop);backdrop-filter:blur(4px)}
+[data-presentation] #chat-view{position:relative;--graph-w:clamp(362px,44%,628px)}
+[data-presentation] #chat-view[data-studio=split]{padding-inline-end:var(--graph-w)}
+[data-presentation] #chat-view[data-studio=canvas]>:not(.studio){visibility:hidden;pointer-events:none}
+[data-presentation] #app:has(#chat-view[data-studio=canvas]:not([hidden])){grid-template-columns:0 0 minmax(0,1fr) 0 0}
+[data-presentation] #app:has(#chat-view[data-studio=canvas]:not([hidden]))>:is(#sidebar,#resize-left,#panel,#resize-right){visibility:hidden;pointer-events:none}
+.graph-switch,.graph-line,.graph-top,.graph-top>div,.graph-node>span{display:flex;align-items:center;gap:8px}
+.graph-switch{padding:2px;gap:2px;margin-right:5px;border-radius:10px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.graph-switch[hidden],.studio[hidden],#center:has(#chat-view[hidden]) .graph-switch{display:none}
+.graph-switch button,.studio button{border:0;box-shadow:none;background:none;border-radius:7px;font:500 12px/1.4 var(--font-sans);color:var(--fg-subtle);min-height:30px;padding:6px 9px}
+.graph-switch button{display:grid;place-items:center;position:relative;padding:6px 8px}
+.graph-switch button[aria-pressed=true]{color:var(--primary);background:var(--card);box-shadow:0 1px 5px #10102015}
+.graph-switch button.promote{background:var(--studio-tint);color:var(--primary);white-space:nowrap}
+.graph-switch i{position:absolute;right:3px;top:3px;border-radius:50%;background:var(--success);width:6px;height:6px}
+.graph-switch button:hover,.studio button:hover{color:var(--fg);background:var(--surface-hover)}
+.studio{position:absolute;inset:0 0 0 auto;width:var(--graph-w);min-width:0;display:flex;flex-direction:column;container:graph / inline-size;
+ background:var(--panel);border-inline-start:1px solid var(--line);overflow:hidden;color:var(--fg);isolation:isolate}
+[data-studio=canvas] .studio{width:100%;border:0}
+.graph-top{justify-content:space-between;flex:none;border-block:1px solid var(--line);min-height:49px;padding:6px 14px;font-size:13px;flex-wrap:wrap;background:var(--bg)}
+.facet{width:10px;height:10px;border-radius:3px;background:var(--primary);transform:rotate(45deg)}
+.studio h2{font-size:17px;font-weight:580;margin:4px 0;line-height:1.55;overflow-wrap:anywhere}
+.studio p,.studio small,.studio .graph-line{font-size:12.5px;color:var(--fg-subtle);line-height:1.65;overflow-wrap:anywhere}
+.studio small{font-size:11.5px}
+.graph-line{flex-wrap:wrap;margin:9px 0}
+.studio .graph-line>strong,.studio .graph-line>b{color:var(--fg);font-size:13px}
+.studio .graph-primary{background:var(--primary);color:var(--primary-fg);padding:8px 12px}
+.studio .graph-primary:hover{background:color-mix(in srgb,var(--primary) 87%,var(--fg));color:var(--primary-fg)}
+.studio button:disabled{opacity:.5;cursor:default}
+.studio :is(input:not([type=checkbox]),select,textarea){max-width:100%;min-height:32px;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--fg);padding:7px 9px}
+.studio :is(input[type=text],input:not([type]),textarea){width:100%;margin-block:4px;line-height:1.6}
+.studio input[type=number]{width:88px}
+.studio textarea{resize:vertical}
+.graph-scroll,.graph-info,.map-scroll{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.graph-form{margin:auto;max-width:620px;padding:22px clamp(14px,5cqi,36px) 52px}
+.draft{padding:7px 0 11px;border-block-start:1px solid var(--line)}
+.graph-error{font-size:13px;line-height:1.5;background:var(--card);color:var(--danger);padding:9px 14px;overflow-wrap:anywhere}
+.graph-body{flex:1;display:grid;min-height:0;grid-template-columns:minmax(0,1fr) minmax(316px,33%)}
+.graph-info{background:var(--bg);border-inline-start:1px solid var(--line);padding:18px 20px}
+.graph-info .graph-line{margin:0 0 15px}
+.graph-info p{white-space:pre-line}
+.graph-map{display:flex;flex-direction:column;min-width:0;min-height:0;background-image:radial-gradient(color-mix(in srgb,var(--fg-subtle) 18%,transparent) .8px,transparent .95px);background-size:17px 17px}
+.map-title{padding:24px 26px 10px}
+.map-title h2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.map-scroll{flex:1;display:flex}
+.map-world{position:relative;margin:auto;flex:none;color:var(--fg-subtlest)}
+.map-world>svg{display:block;opacity:.8}
+.studio button.graph-node{position:absolute;width:200px;height:97px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;
+ text-align:start;background:var(--card);border:1px solid var(--line);box-shadow:var(--studio-shade);padding:12px 14px;border-radius:13px;--state:var(--fg-subtle)}
+.studio .graph-node[aria-pressed=true],.studio .graph-node:hover{border-color:var(--primary);box-shadow:0 0 0 3px var(--selected),var(--studio-shade)}
+.graph-node span{color:var(--state);font-size:11.5px;gap:6px}
+.graph-node b{font-weight:520;color:var(--fg-subtle)}
+.graph-node strong{font-weight:570;color:var(--fg);font-size:14px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.graph-node small{margin-inline-start:auto;font:11px var(--font-mono)}
+.graph-node i{background:var(--state);border-radius:50%;width:7px;height:7px}
+.studio .graph-node[data-phase=running]{--state:var(--primary)}
+.studio .graph-node[data-phase=succeeded]{--state:var(--success)}
+.studio .graph-node:is([data-phase=interrupted],[data-phase=failed]){--state:var(--danger)}
+.graph-result,.graph-diff{font:12px/1.72 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);background:var(--panel);border-radius:9px;padding:12px}
+.graph-diff{white-space:pre;overflow:auto;padding:10px 0;max-height:52vh}
+.graph-diff span{display:block;min-width:100%;width:max-content;padding-inline:9px}
+.graph-diff .plus{color:var(--success);background:color-mix(in srgb,currentColor 10%,transparent)}
+.graph-diff .minus{color:var(--danger);background:color-mix(in srgb,currentColor 9%,transparent)}
+@container graph (width < 820px){
+ .graph-body{grid-template-columns:100%;grid-template-rows:minmax(0,1.25fr) minmax(0,1fr)}
+ .graph-info{border-inline:0;border-top:1px solid var(--line);padding:12px 16px}
+ .map-title{padding:12px 18px 0}
+ .map-title h2{font-size:14px}
+}
+@container (width < 810px){
+ [data-presentation] #chat-view[data-studio=split]{padding-inline-end:0;padding-block-start:46vh}
+ [data-presentation] #chat-view[data-studio=split] .studio{width:100%;height:46vh;border-inline:0;border-bottom:1px solid var(--line)}
+}
+@container (width < 560px){
+ .graph-switch button{padding-inline:5px}
+ .graph-switch .promote{font-size:11px}
+ [data-presentation] #center .workbench-view-tabs button{padding-inline:5px}
+ [data-presentation] #chat>.empty .suggest{grid-template-columns:1fr;margin-top:12px}
+ [data-presentation] #chat .suggest-item{padding-block:9px}
+ [data-presentation] #chat>.empty:not(.assistant-empty){margin-top:8px}
+}
+@media (prefers-reduced-motion:no-preference){
+ .graph-switch button,.studio button,#sidebar .sidebar-destination{transition:background 130ms,color 130ms,box-shadow 150ms}
+ .studio:not([hidden]){animation:graph-in 150ms ease-out}
+ @keyframes graph-in{from{opacity:.3;transform:translateY(4px)}}
+}
+
+/* Give the conversation name priority over long checkout paths. */
+[data-presentation] #center #conv-title{flex:0 1 auto;min-width:min(44%,13em);max-width:76%}
+[data-presentation] #center #conv-project{flex:1 6 0;min-width:0;max-width:30em;font:12px/1.6 var(--font-sans);opacity:.82}
+[data-presentation] #center .user-bubble{background:var(--studio-tint);border:0;border-radius:14px 14px 4px 14px;padding:10px 16px}
+[data-presentation] #center .turn{margin-bottom:32px}
+[data-presentation] #center .md :is(pre,code){font-feature-settings:"calt" 0,"liga" 0}
+[data-presentation] #center .md pre code{font-size:calc(var(--fs-code) + .5px)}
+[data-presentation] #chat>.empty:not(.assistant-empty){background:none}
+[data-presentation] #chat .empty-hint kbd{font-weight:600}
+[data-presentation] #sidebar .conv[aria-current],[data-presentation] #sidebar .conv.active{background:var(--studio-tint);color:var(--primary)}
+[data-presentation] #automation-view .automation-section{box-shadow:none;border:0;padding:16px 0;background:none}
+[data-presentation] #automation-view :is(.automation-record,.automation-lane){box-shadow:none;background:var(--panel);border:0;border-radius:12px}
+[data-presentation] :is(#automation-view,#plugins-view) h1{font-size:24px;font-weight:590;letter-spacing:.02em}
+[data-presentation] #automation-view .mission-summary{background:var(--panel);border:0;padding:14px 16px;gap:28px;border-radius:12px}
+[data-presentation] #automation-view .mission-summary dd{font-size:19px;font-weight:550}
+[data-presentation] #plugins-view .market-results{grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr));gap:12px}
+[data-presentation] #plugins-view .market-card{border:1px solid var(--line);background:var(--card);border-radius:14px;box-shadow:none}
+[data-presentation] #plugins-view .market-card:not([open])>summary{min-height:104px;align-content:center;gap:7px}
+[data-presentation] #plugins-view .market-card:hover{border-color:var(--border-hover);box-shadow:var(--studio-shade)}
+[data-presentation] dialog:is(.settings,.ip-library){border-radius:16px;border-color:var(--line);background:var(--bg);box-shadow:0 24px 96px #090e2833}
+[data-presentation] dialog.settings .set-side{border:0;background:var(--sidebar);padding-inline:15px}
+[data-presentation] dialog.settings .set-nav-item{padding:8px 11px;border-radius:9px;font-weight:450}
+[data-presentation] dialog.settings .set-nav-item.active{font-weight:550;background:var(--studio-tint);color:var(--primary)}
+[data-presentation] dialog.settings :is(input,textarea,.select-trigger){border-color:var(--line);border-radius:9px}
+.studio .graph-node strong{font-size:13px;white-space:normal;line-height:1.33;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.studio button.graph-node{padding-block:9px}
+.graph-node strong,.graph-node span{width:100%}
+.graph-node span{flex:none}
+.graph-info .graph-result{font-size:12.5px;line-height:1.75;padding:14px;border-inline-start:2px solid var(--primary)}
+.graph-info .graph-line{gap:5px}
+.graph-info .graph-line>button:not(.graph-primary){border:1px solid var(--line);color:var(--fg)}
+.graph-info .graph-line>button:not(.graph-primary):hover{border-color:var(--border-hover)}
+.graph-info .graph-path{font-family:var(--font-mono)}
+.studio .graph-diff span{display:block;white-space:pre;line-height:1.6}
+.studio .graph-diff span::first-letter{font-weight:bold}
+.graph-info .graph-diff{margin:10px 0 16px}
+.studio .graph-top>div{min-width:0;gap:6px}
+.studio .graph-top small{font-size:11px}
+.studio .graph-top button{padding:5px 7px}
+.graph-node .from{display:none}
+@container (width < 810px){
+ [data-presentation] #center #conv-project{display:none}
+ [data-presentation] #center #conv-title{max-width:100%;min-width:0}
+}
+@container graph (width < 455px){
+ .studio .graph-top{padding-inline:10px}
+}
+@container (width < 810px){
+ #chat-view[data-studio=split] .graph-body{grid-template-columns:minmax(0,42%) minmax(0,1fr);grid-template-rows:100%}
+}
+[data-studio=split] .studio .graph-info :is(pre,p){font-size:12px}
+@media (max-height:665px){[data-presentation] #chat>.empty:not(.assistant-empty){margin-top:12px}}
+/* The center is a named query container even when the graph itself is also a container. */
+[data-presentation] #center{container-name:work}
+@container work (width < 810px){
+ #chat-view[data-studio=split] .graph-body{grid-template-columns:minmax(0,41%) minmax(0,1fr);grid-template-rows:100%}
+ #chat-view[data-studio=split] .map-title{padding:9px 12px 5px}
+ #chat-view[data-studio=split] .map-title small{display:none}
+ #chat-view[data-studio=split] .map-title h2{font-size:13px;-webkit-line-clamp:1}
+ #chat-view[data-studio=split] .map-world{width:100%!important;max-width:100%;height:auto!important;padding:0 9px 8px;margin:0}
+ #chat-view[data-studio=split] .graph-info{border-inline-start:1px solid var(--line);border-top:0}
+ #chat-view[data-studio=split] .map-world>svg{display:none}
+ #chat-view[data-studio=split] .graph-node{position:static;width:100%;height:auto;gap:4px;margin:4px 0 6px;padding:7px 9px;border-radius:8px}
+ #chat-view[data-studio=split] .graph-node>strong{font-size:12px;white-space:nowrap;display:block}
+ #chat-view[data-studio=split] .graph-node>span:first-child{display:none}
+ #chat-view[data-studio=split] .graph-node .from{display:inline;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:48%}
+}
+@container work (width < 490px){
+ #center .topbar-actions{gap:3px}
+ #center .graph-switch{margin:0}
+ #center .graph-switch .promote{max-width:55px;overflow:hidden}
+ #center .workbench-view-tabs button{font-size:11px;padding:2px 4px}
+ #chat-view[data-studio=split] .studio .graph-info{padding:8px}
+ #chat-view[data-studio=split] .graph-node .from{display:none}
+}
+
+/* Keep the active route readable when secondary actions move into More. */
+[data-presentation] #composer .composer-bar .bar-left {flex:1 1 auto;min-width:0;width:auto}
+[data-presentation] #composer .composer-bar .bar-left > :is(#chip-model,#thinking-menu) {
+ flex:0 1 auto;width:auto;min-width:46px;max-width:168px;gap:5px;padding:0 7px;font-size:12px;
+ font-weight:500;color:var(--fg);border-radius:8px;letter-spacing:0}
+[data-presentation] #composer .composer-bar .bar-left > #thinking-menu {flex:none;color:var(--fg-subtle);min-width:0}
+[data-presentation] #composer .route-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-presentation] #composer .route-caret {color:var(--fg-subtlest);transform:translateY(-2px)}
+[data-presentation] #composer .effort-choices {display:grid;gap:2px;margin-bottom:8px}
+[data-presentation] #composer .effort-choices button {display:flex;align-items:center;justify-content:space-between;
+ background:transparent;border:0;color:var(--fg);font:inherit;padding:7px 9px;border-radius:7px}
+[data-presentation] #composer .effort-choices button:is(:hover,[aria-pressed=true]) {background:var(--studio-tint);color:var(--primary)}
+[data-presentation] #sidebar {border:0;background:var(--sidebar)}
+[data-presentation] #sidebar .search-box {border:0;background:color-mix(in srgb,var(--fg) 4%,transparent);padding-inline:9px}
+[data-presentation] #sidebar .projects-head {margin:14px 5px 5px;padding-inline:11px;color:var(--fg-subtlest);font-size:11px;letter-spacing:.06em}
+[data-presentation] #sidebar .group {border:0;padding:0 5px;margin:0 0 8px;background:none}
+[data-presentation] #sidebar .group-head {border:0;background:none;min-height:31px}
+[data-presentation] #sidebar .group-toggle {font-size:12px;font-weight:550;color:var(--fg-subtle);gap:6px}
+[data-presentation] #sidebar .group-items {padding:0;margin:0;border:0}
+[data-presentation] #sidebar .group-count {background:none;font-size:10px;opacity:.7}
+[data-presentation] #sidebar .conv {min-height:33px;border:0;box-shadow:none;border-radius:8px;margin:2px 0;padding-inline:11px 8px;gap:6px}
+[data-presentation] #sidebar .conv.active {background:color-mix(in srgb,var(--primary) 12%,transparent);color:var(--fg)}
+[data-presentation] #sidebar .conv-title {font-size:13px;font-weight:430;line-height:1.55}
+[data-presentation] #sidebar .conv-time {font-size:10px;color:var(--fg-subtlest)}
+[data-presentation] #sidebar .conv-dot {width:5px;height:5px}
+[data-presentation] #sidebar .conv-dot.st-idle {opacity:0}
+[data-presentation] #sidebar .conv.unread .conv-dot {background:var(--primary);opacity:1}
+[data-presentation] #sidebar .conv.active .conv-title {font-weight:550}
+[data-presentation] #sidebar .group-actions {opacity:0}
+[data-presentation] #sidebar .group-head:is(:hover,:focus-within) .group-actions {opacity:1}
+@media (prefers-reduced-motion:no-preference){
+ [data-presentation] #sidebar :is(.conv,.group-actions,.group-toggle,button) {transition:background-color .14s ease,color .14s ease,opacity .14s ease}
+ [data-presentation] #sidebar .group-items {animation: reveal-rows .14s ease-out}
+ @keyframes reveal-rows {from{opacity:.55;transform:translateY(-2px)}}
+}
+@media (pointer:coarse){[data-presentation] #sidebar .group-actions{opacity:1}}
+
+[data-presentation] .prompt-draft-dialog:has(#prompt-optimize-title) {width:min(630px,90vw);padding:23px 26px;border:1px solid var(--border);border-radius:18px;background:var(--card);color:var(--fg);box-shadow:0 24px 85px #070d213d}
+[data-presentation] .prompt-draft-dialog .intent-head {display:flex;align-items:center;justify-content:space-between;color:var(--primary);font-size:12px}
+[data-presentation] .prompt-draft-dialog .intent-share {display:flex;gap:8px;font-size:12px;align-items:center}
+[data-presentation] .prompt-draft-dialog .intent-history {font-size:12px;color:var(--fg-subtle);overflow-wrap:anywhere;margin-block:6px}
+[data-presentation] .prompt-draft-dialog textarea.input {line-height:1.65;background:var(--bg);border:1px solid var(--border);padding:10px 12px;border-radius:9px;font-family:var(--font-sans)}
+[data-presentation] .prompt-draft-dialog .modal-actions {position:static;background:var(--card);padding-block:6px}
+
+/* The active surface and aria-current already identify the selected row. */
+[data-presentation] #sidebar .conv-status.st-current {display:none}
+[data-presentation] #sidebar .group-toggle .group-folder {color:var(--fg-subtle)}
+[data-presentation] #sidebar .group-toggle .chev {opacity:.65}
+[data-presentation] #sidebar .group-items .conv {padding-inline-start:18px;position:relative}
+[data-presentation] #sidebar .conv .conv-more {position:absolute;right:6px;background:var(--panel)}
+[data-presentation] #sidebar .conv:is(:hover,:focus-within) .conv-time {visibility:hidden}
+[data-presentation] #sidebar .conv:not(:hover,:focus-within) .conv-more {visibility:visible;opacity:0}
+[data-presentation] #sidebar .conv .conv-more:focus-visible {opacity:1}
+[data-presentation] #sidebar .conv.active {background:color-mix(in srgb,var(--primary) 13%,transparent)}
+[data-presentation] #sidebar .search-box input {background:transparent;box-shadow:none}
+[data-presentation] #sidebar .sidebar-navigation {padding-bottom:6px}
+[data-presentation] #sidebar .conv .conv-dot.st-idle {display:none}
+[data-presentation] #composer #chip-model .route-label {font-weight:550}
+[data-presentation] #composer .bar-left #chip-model {color:var(--fg)}
+[data-presentation] #composer :is(#chip-model,#thinking-menu):hover {background:var(--surface-hover)}
