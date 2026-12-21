@@ -61,10 +61,6 @@ node --test tests/chat/idle-resume.test.ts tests/chat/github-skill.test.ts tests
 
 更多构建选项和测试依赖见[代码导读](docs/trutina-current-guide.md)。
 
-## 参与开发
-
-请基于 `main` 提交 Pull Request，说明改动原因和验证方法。报告问题时请附上版本、复现步骤和预期结果。涉及凭证或安全漏洞时，请按[安全说明](SECURITY.md)私下报告。
-
 ## 许可
 
 项目采用 [Apache License 2.0](LICENSE)。第三方组件的来源和许可见 [NOTICE](NOTICE)。
