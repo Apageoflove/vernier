@@ -1,28 +1,40 @@
 # VERNIER
 
-把编程对话、文件改动和命令输出放在同一个工作台里。关掉窗口再回来，选中项目和上次的对话，就能接着看哪一步跑过、改了什么、还有什么没做。
+VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里，你可以按对话轮次查看命令输出和文件差异，重新打开项目后继续上次的工作。
 
-**[下载 Windows 免安装版（x64）](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)** · [版本说明和校验值](https://github.com/Apageoflove/vernier/releases/latest) · [代码导读](docs/trutina-current-guide.md)
+**[下载 Windows x64 免安装版](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)** · [发布记录](https://github.com/Apageoflove/vernier/releases) · [开发文档](docs/trutina-current-guide.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
 
-下载后先把整个 ZIP 解压到可写目录，再双击 `VERNIER.exe`。启动无需另装 Node.js、npm 或 Git。请保留旁边的 `resources` 文件夹和 DLL。Git 工作树和部分撤销功能需要本机安装 Git。
+![VERNIER 桌面工作台，左侧为项目和会话列表，右侧为当前对话](docs/workbench.png)
 
-首次使用请在设置里添加模型服务，或连接本机 Magpie。压缩包不含模型权重和 API 密钥。关闭窗口后程序可能留在托盘，右键托盘图标可完全退出。
+## 快速开始
 
-![VERNIER 在新建工作区中的初始界面](docs/workbench.png)
+1. 下载 `VERNIER-Windows-x64.zip`，将整个压缩包解压到可写目录。建议使用短路径，例如 `D:\Apps`。
+2. 双击 `VERNIER.exe`。保留同目录下的 DLL 和 `resources` 文件夹。
+3. 点击左下角的设置按钮，进入 **模型 → 自定义服务商**。添加服务地址，按需填写 API Key，选择默认模型。
+4. 点击 **选择项目文件夹**，打开本地项目并新建对话。
 
-## 从一个小任务开始
+桌面版自带运行环境。使用 Git 工作树和部分撤销功能时需要安装 Git。关闭窗口后，程序可能仍在后台运行，右键单击系统托盘图标即可退出。
 
-选一个有 Git 记录的项目，在设置里接入模型。第一次运行可以先把权限调到“询问”，试试这条消息。
+### 模型接入
 
-> 找出这个项目里解析命令行参数的地方。列出缺少参数时的行为和对应测试，先别改文件。
+可以接入 OpenAI 兼容接口、Anthropic、DeepSeek 和本机 Ollama。使用 Magpie 时，VERNIER 会从 `http://127.0.0.1:3425` 自动读取模型列表。
 
-点开工具记录可以看它读了哪些文件、执行了哪些命令。确认方案后，让它补一个边界用例，再从变更面板逐个检查文件。想知道模型在什么地方花了时间和额度，可以打开这轮的运行明细。服务商没有给出价格时，配置单价后可以看估算值。
+程序不附带模型或服务额度。选用云端服务时，对话和相关代码片段会发送给该服务商。首次试用时，建议选择 **询问** 权限模式。
 
-长任务可以先在任务图里检查分工。在输入框里用 `@subagent:debug` 排查原因，用 `@subagent:review` 审查改动。子任务会单独调用模型。
+## 工作台
 
-## 从源码运行工作台
+| 功能 | 用法 |
+| --- | --- |
+| 文件审查 | 按轮次查看差异，核对命令输出，选择需要撤销的改动。 |
+| 任务分工 | 在任务图中查看依赖关系，用 `@subagent:debug` 或 `@subagent:review` 指定排查或审查角色。 |
+| 运行记录 | 在 Console 中查看工具调用、执行结果和模型用量。配置单价后可估算缺少报价的请求。 |
+| 项目规则 | 将项目约定写入 `.harness/rules.md`。项目专用角色放在 `.harness/agents/`。 |
 
-准备 Node.js 24.16 或更高版本、npm 和 Git。打开 PowerShell，进入一个新的、可写的非系统盘目录。
+默认数据目录是程序旁的 `trutina-data`。旧版配置或目录权限可能影响实际位置。升级前请退出程序并备份数据，解压新版时使用新目录。
+
+## 从源码运行
+
+开发环境需要 Node.js 24.16 或更高版本、npm 和 Git。在 Windows PowerShell 中进入一个新的、可写的非系统盘目录，执行以下命令。
 
 ```powershell
 git clone https://github.com/Apageoflove/vernier.git
@@ -32,13 +44,27 @@ $env:HARNESS_DATA_ROOT = Join-Path $PWD ".local"
 node src/cli.ts workbench
 ```
 
-打开终端打印的本机链接。链接里有访问凭证，请勿转发或截屏分享。按 Ctrl+C 停止工作台。下次在新终端启动时，重新执行最后两行即可。
+用浏览器打开终端输出的本机链接。链接包含会话凭证，请勿分享。按 `Ctrl+C` 停止服务。
 
-- Pi 安装在仓库旁边的 `pi-agent\npm-global`。保留这层目录，后端按相对路径加载它。使用 GitHub 的 Source code 压缩包时，先进入解压出的仓库目录，从安装 Pi 那一行开始执行。
-- 初次打开显示“暂无可用模型”时，进入模型设置，填写自己的服务地址和凭证。使用本机 Magpie 时，默认读取 `http://127.0.0.1:3425`。
-- 工作台在本机运行。对话和文件片段可能发给选定的模型服务，听写会向配置的语音服务发送音频。只在受信任的项目中启用命令执行和插件。
-- [桌面开发、界面构建与向量检索](docs/trutina-current-guide.md)另有依赖。
+后端从仓库旁的 `pi-agent\npm-global` 加载 Pi。前端构建产物已提交到 `workbench/`，修改 Svelte 组件后才需要重新构建。
+
+### 测试
+
+在仓库根目录运行以下命令，检查会话恢复、技能导入和工作台脚本加载。
+
+```powershell
+$env:HARNESS_DATA_ROOT = Join-Path $PWD ".local\tests"
+$env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $env:HARNESS_DATA_ROOT "tmp"
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+node --test tests/chat/idle-resume.test.ts tests/chat/github-skill.test.ts tests/workbench/frontend-syntax.test.ts
+```
+
+更多构建选项和测试依赖见[代码导读](docs/trutina-current-guide.md)。
+
+## 参与开发
+
+请基于 `main` 提交 Pull Request，说明改动原因和验证方法。报告问题时请附上版本、复现步骤和预期结果。涉及凭证或安全漏洞时，请按[安全说明](SECURITY.md)私下报告。
 
 ## 许可
 
-项目原创部分采用 [Apache License 2.0](LICENSE)。随附组件和改编内容保留各自的[版权与许可说明](NOTICE)。
+项目采用 [Apache License 2.0](LICENSE)。第三方组件的来源和许可见 [NOTICE](NOTICE)。
