@@ -19,13 +19,13 @@ export type Block = {id:string} & (
   | ({kind:'tool';name:string;args:unknown;status:'running'|'done'|'error'|'denied';result:string;memorySources?:{id:string;sourceRef:string}[]}&Timed)
   | {kind:'change';change:Change;via?:string} | Agent | Video
   | {kind:'todo';items:Item[];previous?:Item[]}
-  | {kind:'approval';approvalId:string;toolName:string;summary:string;decision:'pending'|'allow'|'allow_always'|'deny'|'interrupted';
+  | {kind:'approval';context?:import('../src/chat/types.ts').ApprovalContext;requestedAt?:string;decidedAt?:string;expiresAt?:string;approvalId:string;toolName:string;summary:string;decision:'pending'|'allow'|'allow_always'|'deny'|'interrupted';
       impact?:{files:number|null;targets?:string[];capped?:boolean};allowAlwaysPrefix?:string}
   | {kind:'question';questionId:string;question:string;choices?:string[];learning?:boolean;cancelled?:boolean;answer?:string|null}
   | {kind:'notice';text:string;candidates?:{name:string;score:number;skip?:string;reasons:string[]}[]}
   | {kind:'error';message:string});
 export type Card<K extends Block['kind']> = Extract<Block,{kind:K}>;
-export type Turn = Timed & {id:string;conversationId:string;userText:string;attachments?:Attachment[];scope?:string;hidden?:boolean;
+export type Turn = Timed & {timing?:import('../src/chat/turn-timing.ts').TurnTiming;assessment?:import('../src/chat/types.ts').DeliveryAssessment;id:string;conversationId:string;userText:string;attachments?:Attachment[];scope?:string;hidden?:boolean;
   messages?:{id:string;text:string;attachments?:Attachment[]}[];versions?:string[];blocks:Block[];
   status:'running'|'aborted'|'done'|'error'|'incomplete';modelId?:string|null;undone?:boolean;checkpointRetired?:boolean;outcome?:string;
   verification?:{state:string;checks:{command:string;exitCode?:number|null}[]};
@@ -161,4 +161,12 @@ export function flowFacts(t:Turn) {
   const title=[state,running&&items.find(i=>i.status==='in_progress')?.text,items.length&&items.filter(i=>i.status==='completed').length+'/'+items.length,
     active?name(active):steps.length&&steps.length+' 次调用',files&&files+' 个文件',verification||(files&&!running?'核验未记录':''),context].filter(Boolean).join(' · ');
   return {title,items,context,history:steps.slice(-8).map(b=>name(b)+'（'+(stepLabels[b.status]||'状态未知')+'）')};
+}
+
+export function deliveryLabel(item?:Turn['assessment']){
+  if(!item)return '';
+  if(item.blocked)return '受阻 '+item.blocked+' 项';
+  if(item.verification==='failed')return '验收失败';
+  if(item.verification==='verified')return '已核验';
+  return item.delivered?'已回答 · 未独立核验':'未交付 · 未验收';
 }

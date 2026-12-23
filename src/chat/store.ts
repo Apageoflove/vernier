@@ -60,6 +60,7 @@ export function openChatStore(runtime: string): ChatStore {
       json_extract(json, '$.status') AS status,
       json_extract(json, '$.outcome') AS outcome,
       json_extract(json, '$.verification.state') AS verification,
+      json_extract(json, '$.assessment') AS assessment,
       json_extract(json, '$.undone') AS undone,
       json_extract(json, '$.withdrawnAt') AS withdrawn_at
     FROM turns WHERE rowid IN (
@@ -100,11 +101,15 @@ export function openChatStore(runtime: string): ChatStore {
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
       });
     },
-    latestVisibleTurnResults(conversationId) {
+    latestVisibleTurnResults(conversationId,assessments) {
       const rows = conversationId === undefined ? allVisibleResults.all() : oneVisibleResult.all(conversationId);
       const results = new Map<string, 'done' | 'error'>();
       for (const row of rows) {
         if (typeof row.conversation_id !== 'string') continue;
+        if(assessments && !row.undone && !row.withdrawn_at && typeof row.assessment==='string'){
+          const item=parse<NonNullable<Turn['assessment']>>(row.assessment);
+          if(item && typeof item.delivered==='boolean')assessments.set(row.conversation_id,item);
+        }
         if (row.status === 'error') results.set(row.conversation_id, 'error');
         if (row.status === 'done' && row.outcome !== 'unconfirmed' && !row.undone && !row.withdrawn_at
           && row.verification !== 'failed' && row.verification !== 'unverified') results.set(row.conversation_id, 'done');

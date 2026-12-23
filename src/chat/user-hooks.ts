@@ -153,7 +153,7 @@ export async function runHooks(store:ChatStore,event:EventName,input:{conversati
     if (h.enabled === false) continue;
     if (h.builtin === 'completion-gate') {
       const lastText = turn?.blocks.findLast(b => b.kind === 'text');
-      if (isChild || !lastText || !claimsCompletion(lastText.text)) continue;
+      if (isChild || !lastText || !claimsCompletion(lastText.text,!!turn?.answers && Object.keys(turn.answers).length>=2)) continue;
     }
     if (readOnly && !h.builtin) continue;
     if (event !== h.event || !(h.matcher === '*' || h.matcher.split('|').includes(input.tool ?? ''))) continue;

@@ -1,23 +1,27 @@
 <script lang="ts">
+ import {deliveryLabel,type Turn} from './chat-model.ts';
  import {onMount,tick} from 'svelte';
  import {complex,propose,payload,positions,runtimeTree,diffPairs,files,roles,labels,type Board,type Draft,type Unit} from './graph-view.ts';
  let {H,chat}:{H:any;chat:HTMLElement}=$props();
  type View='linear'|'split'|'canvas';
  let mode=$state<View>('linear'),cid=$state(''),suggest=$state(false),hidden=$state(false);
  let board=$state<Board|null>(null),policy=$state(0),grant=$state(0),paths=$state<string[]>([]);
+ let pinned=$state(''),advanced=$state(false),snapshotAt=$state(0);
+ let choicesByTurn=$state.raw<{id:string;title:string}[]>([]);
+ let anchor='';
  let jobs=$state.raw<any[]>([]),querying=false;
  async function refreshJobs(){
    const owner=cid;
-   if(!owner||querying||!H.api.backgroundJobs)return;
+   if(!owner||pinned||querying||!H.api.backgroundJobs)return;
    querying=true;
-   try{const next=await H.api.backgroundJobs(owner);if(cid===owner)jobs=next;}
+   try{const next=await H.api.backgroundJobs(owner);if(cid===owner&&!pinned)jobs=next;}
    catch{if(cid===owner)jobs=[];}
    finally{querying=false;}
  }
  let manual=$state(false),live=$state.raw<any>(null),clock=$state(Date.now());
  let picked=$state('');
- let tree=$derived(runtimeTree(live?.items??[],live?.steps??[],jobs));
- let showLive=$derived(!manual&&(!board||live?.id!==board.id));
+ let tree=$derived(runtimeTree(live?.items??[],live?.steps??[],pinned?[]:jobs));
+ let showLive=$derived(!manual&&(!!pinned||!board||live?.id!==board.id));
  let detail=$derived(tree.branches.flatMap(g=>g.points).find(p=>p.id===picked));
  // Refit only when the layout grows, never on every elapsed-time tick.
  $effect(()=>{
@@ -119,6 +123,7 @@
  function clearProof(){patch='';checked='';proof='';partial=false;file=0;changing=false;history=false;}
  function select(id:string){selected=id;clearProof();}
  function reset(){
+   pinned='';advanced=false;choicesByTurn=[];picked='';
    jobs=[];manual=false;live=null;generation++;serial++;pending=false;board=null;error='';editing=true;clearProof();goal='';drafts=[];selected='';
    cid=H.state.currentId||'';policy=0;grant=0;paths=[];suggest=false;
    if(mode!=='linear')void switchView('linear');
@@ -195,14 +200,32 @@
    finally{if(epoch===generation)pending=false;}
  }
  function refreshLive(){
-   const t=H.state.turns?.findLast((t:any)=>!t.hidden&&t.conversationId===H.state.currentId);
-   if(!t){live=null;return;}
-   const phase=H.stopLabel?.(t)||'执行中';
-   const items=t.blocks.findLast((b:any)=>b.kind==='todo')?.items??[];
-   const steps=t.blocks.filter((b:any)=>['tool','subagent'].includes(b.kind));
+   const visible:Turn[]=(H.state.turns??[]).filter((t:Turn)=>!t.hidden&&t.conversationId===H.state.currentId);
+   const latest=visible.at(-1);
+   const signature=latest?[latest.id,latest.status,latest.blocks.length,latest.endedAt].join('/'):'';
+   choicesByTurn=visible.map((row,i)=>({id:row.id,title:(i+1)+' · '+(row.userText||'空白消息').replace(/\s+/g,' ').slice(0,55)}));
+   const t=pinned?visible.find(row=>row.id===pinned):latest;
+   if(!t){live=null;picked='';return;}
+   if(pinned&&live?.id===pinned){
+     if(anchor!==signature)advanced=true;
+     return;
+   }
+   anchor=signature;
+   const assessment=t.undone?undefined:pinned?t.assessment:H.current()?.assessment??t.assessment;
+   const phase=t.undone?'已撤销':t.status==='running'?H.stopLabel?.(t)||'执行中':deliveryLabel(assessment)||H.stopLabel?.(t)||'已结束';
+   const items=t.blocks.findLast(b=>b.kind==='todo')?.items??[];
+   const steps=t.blocks.filter(b=>b.kind==='tool'||b.kind==='subagent');
    if(live?.id!==t.id)picked='';
-   live={id:t.id,phase,model:t.modelId,title:t.userText,running:t.status==='running',start:t.startedAt,end:t.endedAt,
+   live={id:t.id,phase,assessment,archived:!!H.current()?.archived,canResume:!t.undone&&['incomplete','aborted','error'].includes(t.status),model:t.modelId,title:t.userText,running:!pinned&&t.status==='running',start:t.startedAt,end:t.endedAt||(pinned?new Date(snapshotAt).toISOString():undefined),
      items:items.map((i:any)=>({...i})),steps:steps.map((b:any)=>({...b}))};
+ }
+ function inspectTurn(id:string){
+   pinned=id;
+   advanced=false;
+   snapshotAt=Date.now();
+   picked='';live=null;jobs=[];manual=false;
+   refreshLive();
+   if(!pinned)void refreshJobs();
  }
  const states:Record<string,string>={done:'调用完成',completed:'已完成',failed:'失败',killed:'已停止',error:'出错',denied:'已拒绝',pending:'待处理'};
  function elapsed(start:string|undefined,end:string|undefined,now:number){
@@ -211,7 +234,7 @@
    return Number.isFinite(ms)&&ms>=0?(ms/1000).toFixed(1)+' 秒':'';
  }
  async function intervene(){
-   if(!cid||pending||!live)return;
+   if(!cid||pending||!live||pinned)return;
    const owner=cid,turnId=live.id,scope={scope:'session',conversationId:cid};
    pending=true;
    try{
@@ -234,7 +257,10 @@
    if(!chat.isConnected)return;
    const handler=(event:Event)=>{
      const ev=(event as CustomEvent).detail;
-     if(mode!=='linear'&&!manual&&['block','turn','conversation'].includes(ev?.type))queueMicrotask(refreshLive);
+     if(mode!=='linear'&&!manual&&['block','turn','conversation'].includes(ev?.type)){
+       if(pinned&&(ev?.conversationId??ev?.turn?.conversationId)===cid&&['block','turn'].includes(ev.type))advanced=true;
+       queueMicrotask(refreshLive);
+     }
      if(ev?.type==='supervisor_run'&&ev.conversationId===cid&&ev.payload?.operation==='graph')void load();
    };
    const update=()=>{hidden=chat.hidden||!!H.assistant?.active?.();if(hidden&&mode!=='linear')void switchView('linear');};
@@ -269,7 +295,7 @@
  <header class="graph-top">
   <div><span class="facet"></span><strong>任务图</strong>{#if board&&!showLive}<small>意图 v{board.intent}　{board.nodes.filter(n=>n.phase==='succeeded').length} / {board.nodes.length}</small>{/if}</div>
   <div>
-   <button aria-pressed={!manual} onclick={()=>{manual=false;refreshLive();}}>实时运行图</button>
+   <button aria-pressed={!manual&&!pinned} onclick={()=>inspectTurn('')}>实时运行图</button>
    <button aria-pressed={manual} onclick={()=>manual=true}>手动编排并行图</button>
    {#if manual&&board&&!editing}<button disabled={!board.history.length} onclick={()=>{clearProof();history=true;version=board!.history.length-1;}}>历史</button>
    <button onclick={prepare}>新建</button>{:else if board}<button onclick={()=>{manual=true;editing=false;}}>返回当前图</button>{/if}
@@ -277,18 +303,39 @@
   </div>
  </header>
  {#if error}<div role="alert" class="graph-error">{error}</div>{/if}
- {#if showLive}
-  {#if live}
+  {#if showLive}
+   <div class="graph-history">
+    <select aria-label="回看轮次" data-native="true" value={pinned} onchange={event=>inspectTurn(event.currentTarget.value)}>
+      <option value="">跟随最新轮次</option>
+      {#each choicesByTurn as option (option.id)}<option value={option.id}>{option.title}</option>{/each}
+    </select>
+    {#if pinned}
+      <span role="status">{advanced?'有新进展':'只读回看'}</span>
+      <button onclick={()=>inspectTurn('')}>返回实时</button>
+    {/if}
+    {#if live?.assessment?.blocked}
+      <details><summary>受阻 {live.assessment.blocked} 项</summary>
+        {#each live.assessment.reasons as reason}<div>{reason}</div>{/each}
+      </details>
+    {/if}
+   </div>
+   {#if live}
   <div class="runtime-plane">
   <div class="run-tools">
    <div><b>{live.phase}</b><small>{live.model||'当前会话'} · {elapsed(live.start,live.end,clock)}</small></div>
    <div>
+   {#if !pinned&&!live.archived}
    {#if live.running}
     <button disabled={pending} onclick={intervene}>{live.phase==='已暂停'?'恢复':'暂停'}</button>
    {:else}
-    <button onclick={()=>{const t=H.state.turns.at(-1);if(t?.id===live.id)live.phase==='已结束'?H.actions.retry(t):H.actions.continueTurn(t);}}>{live.phase==='已结束'?'重试':'继续'}</button>
+    <button onclick={()=>{
+      const t=H.state.turns.at(-1);
+      if(!pinned&&t?.id===live.id&&cid===H.state.currentId&&!H.current()?.archived)
+        live.canResume?H.actions.continueTurn(t):H.actions.retry(t);
+    }}>{live.canResume?'继续未完步骤':'重新执行'}</button>
    {/if}
-   <button onclick={async()=>{await switchView('linear');H.composer.focus();}}>返回对话干预</button>
+   {/if}
+   <button onclick={async()=>{await switchView('linear');H.composer.focus();}}>{pinned?'返回对话':'返回对话干预'}</button>
    </div>
   </div>
    <div class="zoom-strip">
@@ -348,7 +395,7 @@
    <div class="live-hint">拖动画布 · Ctrl + 滚轮缩放</div>
   {/if}
   </div>
-  {:else}<p class="live-hint">此会话还没有运行记录。发起任务后，计划和后台步骤会显示在这里。</p>{/if}
+  {:else}<p class="live-hint">{pinned?'所选轮次已移出当前分支。':'此会话还没有运行记录。'}</p>{/if}
  {:else if editing||!board}
  <div class="graph-scroll">
   <div class="graph-form">

@@ -240,3 +240,12 @@
 [data-presentation] #composer #chip-model .route-label {font-weight:550}
 [data-presentation] #composer .bar-left #chip-model {color:var(--fg)}
 [data-presentation] #composer :is(#chip-model,#thinking-menu):hover {background:var(--surface-hover)}
+
+.studio.live-mode:has(.graph-history) .graph-top{position:static;align-self:stretch;justify-content:space-between;flex-wrap:wrap;border-radius:0;box-shadow:none;padding:6px 12px;background:var(--panel)}
+.studio.live-mode:has(.graph-history) .graph-top>div:first-child{display:flex}
+.studio .graph-history{display:flex;align-items:center;gap:10px;padding:6px 14px;flex-wrap:wrap;font-size:12px;background:var(--panel);border-block-end:1px solid var(--line)}
+.studio .graph-history select{min-width:0;max-width:min(360px,100%);padding:5px 10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;color:var(--fg);text-overflow:ellipsis}
+.studio .graph-history details{color:var(--warning-surface-fg);overflow-wrap:anywhere;max-height:110px;overflow:auto}
+.studio .graph-history details summary{cursor:pointer}
+.studio .graph-history [role=status]{color:var(--fg-subtle)}
+.studio:has(.graph-history) .run-tools{max-width:calc(100% - 36px);flex-wrap:wrap}

@@ -1,7 +1,7 @@
 <!-- Render recorded delivery evidence, usage and scoped actions separately from the answer stream. -->
 <script lang="ts">
   import {external,type Host} from './chat-host.ts';
-  import {changedPaths,turnText,verificationLabels,type Turn} from './chat-model.ts';
+  import {deliveryLabel,changedPaths,turnText,verificationLabels,type Turn} from './chat-model.ts';
   import ChatClock from './ChatClock.svelte';
   import ChatCopy from './ChatCopy.svelte';
   import ChatIcon from './ChatIcon.svelte';
@@ -36,6 +36,9 @@
   </div>
 {:else}
   <div class="turn-foot">
+    {#if turn.assessment&&!turn.undone}
+      <span class="foot-flag delivery-state" title={turn.assessment.reasons.join('\n')}>{deliveryLabel(turn.assessment)}</span>
+    {/if}
     <svelte:element this={receipt?'div':'span'} class="foot-meta">
       {#if bot}
         <span>{H.state.convs.get(turn.conversationId)?.origin?.startsWith('assistant:watch:')?
@@ -79,7 +82,7 @@
     {/if}
       <button type="button" class="link-btn" onclick={()=>H.sessionMemory.openInjections(turn.id)}>本轮注入</button>
       <ChatCopy {H} getText={()=>turnText(turn)} label="复制回答"/>
-      {#if !locked}<button type="button" class="icon-btn xs" title="重新生成" aria-label="重新生成" onclick={()=>H.actions.retry(turn)}><ChatIcon {H} name="retry"/></button>{/if}
+      {#if !locked}<button type="button" class="icon-btn xs" title="重新生成，作为新一轮执行" aria-label="重新生成" onclick={()=>H.actions.retry(turn)}><ChatIcon {H} name="retry"/></button>{/if}
       {#if !turn.undone&&turn.blocks.some(b=>b.kind==='change')}
         <button type="button" class="icon-btn xs foot-undo" disabled={turn.checkpointRetired} title={turn.checkpointRetired?'检查点已清理':'撤销本轮改动'} aria-label="撤销本轮改动" onclick={()=>H.actions.undo(turn)}><ChatIcon {H} name="undo"/></button>
       {/if}

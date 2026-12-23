@@ -18,7 +18,7 @@ import type { Run } from './engine.ts';
 import type { Sink } from './engine-stream.ts';
 import { openRequirements, requirementPrompt, type requirementLedger } from './requirements-ledger.ts';
 import { mergeGuardForToolCall } from './merge-guard.ts';
-import { commandPrefix, decide, destructiveImpact, matchesAllowlist, readOnlyToolNames, resolveToolPath, withIsolatedGitConfig } from './permissions.ts';
+import { approvalTargets, commandPrefix, decide, destructiveImpact, matchesAllowlist, readOnlyToolNames, resolveToolPath, withIsolatedGitConfig } from './permissions.ts';
 import { approvedPrefixes } from './project-guidance.ts';
 import { projectEditTool } from './project-edit.ts';
 import { checkedFileEncoding, projectReadTool } from './project-read.ts';
@@ -104,7 +104,7 @@ type ToolHooksOptions = {
   injection: (conversationId: string, source: string, entry: string, content: string | undefined, target: HookTarget, ownerTurnId?: string | null) => void;
   rulesInjection: (conversationId: string, name: string, text: string, target: HookTarget) => void;
   hookNotice: (conversationId: string, run: Run | null, entry: HookRun, agentId?: string) => void;
-  requestApproval: (run: Run, toolName: string, summary: string, impact?: ApprovalImpact, allowAlwaysPrefix?: string) => Promise<{ decision: 'allow' | 'allow_always' | 'deny'; voided: boolean }>;
+  requestApproval: (run: Run, toolName: string, summary: string, impact?: ApprovalImpact, allowAlwaysPrefix?: string, context?: import('./types.ts').ApprovalContext) => Promise<{ decision: 'allow' | 'allow_always' | 'deny'; voided: boolean; expired?: boolean }>;
   turnShadow: (run: Run) => Promise<ShadowSnapshot | null>;
   refreshShellChanges: (run: Run) => Promise<void>;
   waitForOperator?: (run: Run) => Promise<void>;
@@ -158,6 +158,7 @@ export function createToolHooks(options: ToolHooksOptions) {
       const loop = new ToolLoop();
       let progress = new RoundProgress();
       // Pi can change arguments and call IDs on each retry. Count host refusals per round.
+      let blockedSignature='';
       let deniedRounds = 0;
       let denial = '', isolationMissing = false;
       const rawResults = new Map<string,Parameters<RoundProgress['finish']>[0][number]>();
@@ -188,6 +189,18 @@ export function createToolHooks(options: ToolHooksOptions) {
           if (reason) { pause(call.id,reason,()=>ctx.abort()); return; }
         }
         const results = event.toolResults.map(r=>rawResults.get(r.toolCallId) ?? r);
+        const onlyLedger=results.length && results.every(r=>r.toolName==='ledger_read'||r.toolName==='ledger_update');
+        if (!target.child && onlyLedger) {
+          const remaining = openRequirements(requirements.list(target.conversationId));
+          const signature=remaining.length && remaining.every(row=>row.status==='blocked')
+            ?JSON.stringify(remaining.map(row=>[row.id,row.revision])):'';
+          const unchanged=event.toolResults.some(r=>r.toolName==='ledger_update' && !r.isError && (r.details as {changed?:boolean})?.changed===false);
+          if (signature && (unchanged||signature===blockedSignature)) {
+            pause(event.messageEntryId,'已暂停 · 剩余需求均受阻，重复更新未提供新证据。请补充条件后继续。',()=>ctx.abort(),'NoProgress');
+            return;
+          }
+          blockedSignature=signature;
+        } else blockedSignature='';
         const stalled = progress.finish(results);
         if (denial && !target.child && !target.run()?.loopPaused) {
           if (++deniedRounds >= 2 || isolationMissing) {
@@ -217,7 +230,7 @@ export function createToolHooks(options: ToolHooksOptions) {
         }
       });
       const validateRegistry = async (source:string) => {
-        const allowed = target.access() === 'read' ? toolNames.filter(n => readOnlyToolNames.includes(n)) : toolNames;
+        const allowed = target.run()?.textOnlyQuestions ? [] : target.access() === 'read' ? toolNames.filter(n => readOnlyToolNames.includes(n)) : toolNames;
         const changed = restoreAuthorizedTools(pi,allowed);
         const turnId = target.child ? target.ownerId : target.run()?.turn.id;
         if (changed) bus.emit({type:'tool_registry_changed',conversationId:target.conversationId,agent_id:target.agentId,payload:{source,...changed,turnId}});
@@ -289,7 +302,7 @@ export function createToolHooks(options: ToolHooksOptions) {
         const read = pendingReads.get(id);
         if (read?.version && read.version === fileVersion(path)) await target.observedRead?.(path, text, id);
       }));
-      const writeProofs = new Map<string, { path: string; version?: string }>();
+      const writeProofs = new Map<string, { path: string; version?: string; authorized?:()=>boolean }>();
       const managedGuard = target.managedWrites ? (path: string, id: string, signal?: AbortSignal) => {
         let reason = target.writeGuard?.(path) ?? null;
         if (!reason && remoteWriter) {
@@ -311,7 +324,11 @@ export function createToolHooks(options: ToolHooksOptions) {
           if (!proof || target.access() !== 'edit' || pathKey(resolveToolPath(target.project(),input.path)) !== pathKey(proof.path)) {
             throw new Error('SSH 写入目标或授权已变化');
           }
-          await remote.writeFile(proof.path,input.content);
+          if(!proof.version || !remote.version || await remote.version(proof.path)!==proof.version)
+            throw Error('SSH 写入目标版本已变化，须重新审批。');
+          signal?.throwIfAborted();
+          if(!proof.authorized?.())throw Error('SSH 写入授权已变化');
+          await remote.writeFile(proof.path,input.content,proof.version);
           return {content:[{type:'text' as const,text:'已写入 SSH 隔离目录，远端修改不在本地回溯范围内。'}],details:undefined};
         }});
       } else if (managedGuard && toolNames.includes('write')) {
@@ -357,6 +374,7 @@ export function createToolHooks(options: ToolHooksOptions) {
       });
       pi.on('before_agent_start', event => {
         // Pi reuses these hooks across prompts. A prior user request is never a retry of this one.
+        blockedSignature='';
         deniedRounds = 0;
         progress = new RoundProgress();
         const saved = target.child ? undefined : store.getState<{turnId:string;calls:string[]}>(savedLoopKey);
@@ -438,6 +456,7 @@ export function createToolHooks(options: ToolHooksOptions) {
       });
       async function checkToolCall(event:ToolCallEvent, abort:()=>void, rewritten=false):Promise<{block:true;reason:string}|undefined> {
         const run = target.run();
+        if(run?.textOnlyQuestions)return {block:true,reason:'本轮要求纯文字作答，禁止调用工具。'};
         const authority=run?.intent?.revision;
         const stale=()=>!!run&&(!!run.pendingRevision||run.intent?.kind==='cancel'||run.intent?.revision!==authority);
         if (run?.operatorGate) await options.waitForOperator?.(run);
@@ -462,11 +481,14 @@ export function createToolHooks(options: ToolHooksOptions) {
         }
         const mode = target.mode();
         if (isShell && !rewritten) isolatedCalls.delete(event.toolCallId);
-        const contain = isolationRequired && mode === 'all' &&
+        const host = store.getConversation(target.conversationId);
+        const permissionRevision = host?.permissionRevision ?? 0;
+        const contain = isolationRequired && (mode === 'all' || options.interactiveShellApproval) &&
           (isShell || backgroundStart) && (shellName === 'bash' || shellName === 'powershell') &&
           shellNeedsIsolation(command, shellName);
         let verdict = decide({
           tool: backgroundStart ? shellName : event.toolName, args: decisionArgs, mode, project: target.project(),
+          confirmExternalWrites: options.interactiveShellApproval,
           sessionAllowlist: grants, settingsAllowlist: settings.commandAllowlist,
           access: target.access(), protectedRoots: settings.protectedRoots, runtime,
         });
@@ -475,6 +497,26 @@ export function createToolHooks(options: ToolHooksOptions) {
         const forceApproval = requireKnowledgeConsent
           ? `获准的知识库资料将交给本次模型 ${target.recipientModel ?? run?.turn.modelId ?? '（当前模型）'} 处理。`
           : target.requireApproval?.(event.toolName);
+        const priorEffects=run?.completedBeforeResume;
+        // A distinct missing file can be completed without repeating a previous write.
+        // Shell effects and legacy receipts with no reliable target remain conservative.
+        const priorShell = priorEffects && ['bash','powershell',BACKGROUND_TOOL,'run_commands'].some(name => priorEffects.has(name));
+        const priorWrite = priorEffects?.has('write') || priorEffects?.has('edit');
+        const repeatedFile = verdict.category==='write' && priorWrite && run?.turn.blocks.some(block => {
+          if (block.kind!=='tool' || block.status!=='done' || !['write','edit'].includes(block.name)) return false;
+          const path = (block.args as {path?:unknown} | null)?.path;
+          if (typeof path!=='string' || !verdict.path || /…（共|REDACTED|\*\*\*/iu.test(path)) return true;
+          try { return pathKey(resolveToolPath(target.project(),path))===pathKey(verdict.path); }
+          catch { return true; }
+        });
+        const recheck = priorEffects?.size && (
+          (isShell || backgroundStart) && (priorShell || priorWrite) ||
+          verdict.category==='write' && (priorShell || repeatedFile) ||
+          (verdict.destructive || verdict.category==='other' && !readOnlyToolNames.includes(event.toolName) &&
+            !['ledger_update','ask_user'].includes(event.toolName)) && priorEffects.has(event.toolName));
+        if (recheck && verdict.decision!=='deny') {
+          verdict={...verdict,decision:'ask',reason:'接续前已有同类操作成功，请核对是否会重复产生副作用。'+verdict.reason};
+        }
         if (forceApproval && verdict.decision !== 'deny') verdict = { ...verdict, decision: 'ask', reason: forceApproval };
         if (remote && verdict.decision !== 'deny' && (isShell || verdict.category === 'write')) {
           verdict = {...verdict,decision:'ask',reason:'SSH 远端操作，无法通过本地快照撤销'};
@@ -560,7 +602,9 @@ export function createToolHooks(options: ToolHooksOptions) {
             return deny('请先用 read 读取 ' + verdict.path + ' 的当前内容，再调用 ' + event.toolName + '。', false);
           }
         };
-        let priorFailure;
+        // Even after an upgrade, the same rejected operation must receive a fresh decision.
+        const prior = failures?.get(operation);
+        let priorFailure = prior?.denied ? prior : undefined;
         if (failures?.size && (existingWrite || verdict.destructive || (verdict.category === 'shell' && verdict.decision === 'ask'))) {
           for (const [key, failure] of failures) {
             // A native retry still has to pass the target version and edit checks.
@@ -570,6 +614,16 @@ export function createToolHooks(options: ToolHooksOptions) {
           const missingRead = requireCurrentRead();
           if (missingRead) return missingRead;
         }
+        const grantKey = `chat:grant-epoch:${target.conversationId}`;
+        const grantGeneration = store.getState<number>(grantKey) ?? 0;
+        const project = target.project();
+        const scope = target.access();
+        const selectionChanged = () => options.interactiveShellApproval &&
+          (target.mode()!==mode || (store.getConversation(target.conversationId)?.permissionRevision ?? 0)!==permissionRevision);
+        const revoked = () => selectionChanged() || target.project()!==project || target.access()!==scope ||
+          (store.getState<number>(grantKey) ?? 0)!==grantGeneration;
+        let approvalValid: (()=>boolean) | undefined;
+        let remoteVersion:string|undefined;
         if (verdict.decision === 'ask' || priorFailure) {
           if (target.child && (!run || (pathKey(run.project) !== pathKey(target.project())
             && !target.routeIsolatedApproval?.(event.toolName)))) return deny('[PERMISSION_CHILD_SCOPE] 子代理无法在此工作目录发起审批。请向主会话报告所需操作。');
@@ -582,22 +636,48 @@ export function createToolHooks(options: ToolHooksOptions) {
             ? JSON.stringify(store.getState(`video:media:${target.conversationId}:${input.request}`) ?? '无有效请求')
             : approvalDetails(event.toolName, input, verdict.path);
           const summary = reason + failureNote + memoryNote + details + impactText(impact);
-          const prefix = !oneShot && isShell && !remote && !target.child && !priorFailure && verdict.category === 'shell' && !verdict.destructive ? commandPrefix(String(input.command ?? '')) : '';
+          const prefix = !recheck && !oneShot && isShell && !remote && !target.child && !priorFailure && verdict.category === 'shell' && !verdict.destructive ? commandPrefix(String(input.command ?? '')) : '';
           const allowAlwaysPrefix = prefix && matchesAllowlist(String(decisionArgs.command ?? ''), [prefix], {
             project: target.project(), protectedRoots: settings.protectedRoots, runtime, tool: shellName,
           }) ? prefix : undefined;
           const source = target.child ? `子代理 ${target.agentId ?? ''} · 工作目录 ${target.project()}\n` : '';
-          const grantKey = `chat:grant-epoch:${target.conversationId}`;
-          const grantGeneration = store.getState<number>(grantKey) ?? 0;
-          const { decision: answer, voided } = await requestApproval(run, event.toolName, source + summary, impact, allowAlwaysPrefix);
+          // Compare the original input in memory. Only the redacted command enters the transcript.
+          const original = JSON.stringify(input);
+          if(remote && verdict.path && verdict.category==='write'){
+            if(!remote.version)return deny('SSH 后端无法核对远端目标版本，已停止写入。');
+            try{remoteVersion=await remote.version(verdict.path);}
+            catch{return deny('无法取得 SSH 目标版本，已停止写入。');}
+            if(!remoteVersion || stale() || revoked() || run.controller.signal.aborted)
+              return deny('SSH 版本或授权不可用。');
+          }
+          const destinations=(isShell || backgroundStart) && options.interactiveShellApproval
+            ? approvalTargets(command,project) : {paths:[],dynamic:false};
+          if(destinations.dynamic)return deny('写入或删除目标由命令动态计算，无法绑定审批。请展开为明确路径后重新提交。');
+          if(remote && destinations.paths.length)return deny('远端命令无法绑定文件版本，请使用带版本核对的独立写入工具。');
+          const affected = [...new Set([verdict.path,...destinations.paths,...(impact?.targets ?? [])].filter((p):p is string=>!!p))];
+          const snapshot = () => remote ? [] : affected.map(p=>fileVersion(pathApi.resolve(project,p)));
+          const versions = snapshot();
+          approvalValid = () => !revoked() && JSON.stringify(input) === original &&
+            snapshot().every((v,i)=>v===versions[i]);
+          const context: import('./types.ts').ApprovalContext = {
+            mode, permissionRevision, scope:target.child?'子代理':scope==='read'?'只读':remote?'远端':'主会话',
+            project:redact(project), toolCallId:event.toolCallId,
+            isolation:oneShot?'one-shot':contain?'required':'ordinary',
+            ...((isShell || backgroundStart) ? {command:redact(String(input.command ?? ''))} : {}),
+          };
+          const displayImpact = impact ? {...impact,targets:affected.map(t=>redact(t))}
+            : destinations.paths.length ? {files:null,capped:false,targets:destinations.paths.map(t=>redact(t))} : undefined;
+          const { decision: answer, voided, expired } = await requestApproval(run, event.toolName, source + summary, displayImpact, allowAlwaysPrefix, context);
+          if (revoked()) return deny('权限或授权范围已变化，原审批作废，请重新核对。');
           if (answer === 'deny' || run.controller.signal.aborted) {
             // S3 (T09): a steer voided this approval, so the refusal must say so. Telling the model the user
             // clicked deny would misattribute the decision and invite it to ask again.
+            if (expired) return deny('[PERMISSION_EXPIRED] 审批已过期，本次操作未执行。重新提交时需要新审批。');
             if (voided) return deny('[PERMISSION_VOIDED_BY_STEER] 用户在你等待审批期间发来了新的补充说明，这次审批因此作废，操作没有执行。请按新的补充说明继续，不要重做这次操作。');
             return deny('[PERMISSION_DENIED] 用户拒绝了这次操作。请停止该操作并说明阻塞原因。');
           }
           if (run.operatorGate) await options.waitForOperator?.(run);
-          if(stale())return deny('审批期间用户目标已更新，旧审批作废。');
+          if(stale() || !approvalValid())return deny('审批期间用户目标、操作或文件版本已更新，旧审批作废。');
           const invalidated = target.toolGuard?.(event.toolName, input);
           if (invalidated) return deny(invalidated);
           if (answer === 'allow_always' && allowAlwaysPrefix && (store.getState<number>(grantKey) ?? 0) === grantGeneration) {
@@ -633,7 +713,7 @@ export function createToolHooks(options: ToolHooksOptions) {
           }
           if (remoteWriter) return checkToolCall(event,abort,true);
         }
-        if(stale())return deny('工具准备期间目标已更新，请重新取证。');
+        if(stale() || revoked() || (approvalValid && !approvalValid()))return deny('工具准备期间目标或权限已更新，请重新取证。');
         if (verdict.path && event.toolName === 'read') {
           const version = fileVersion(verdict.path);
           pendingReads.set(event.toolCallId, { path: verdict.path, version, args:structuredClone(input) });
@@ -651,7 +731,8 @@ export function createToolHooks(options: ToolHooksOptions) {
           }
         }
         if (remote && verdict.category === 'write' && verdict.path) {
-          writeProofs.set(event.toolCallId, {path:verdict.path});
+          writeProofs.set(event.toolCallId, {path:verdict.path,version:remoteVersion,
+            authorized:()=>!stale()&&!revoked()&&!!approvalValid?.()});
           return undefined;
         }
         if (remoteWriter && verdict.category === 'write' && verdict.path) {
@@ -671,6 +752,8 @@ export function createToolHooks(options: ToolHooksOptions) {
               await target.beforeShellWrite?.();
             } finally { sink?.toolEnd(); }
           }
+          if (run?.controller.signal.aborted || revoked() || (approvalValid && !approvalValid()))
+            return deny('操作或授权已变化，命令没有执行。');
           // pi runs the same args object it handed to this hook.
           let command = input.command;
           if (verdict.isolateGitConfig) command = withIsolatedGitConfig(shellName, command);
@@ -683,6 +766,8 @@ export function createToolHooks(options: ToolHooksOptions) {
           input.command = command;
         }
         if(stale())return deny('当前操作没有新修订的授权，已取消执行。');
+        const dispatch = target.sink()?.get('tool:'+event.toolCallId);
+        if (dispatch?.kind==='tool') target.sink()?.upsert({...dispatch,dispatchedAt:now()});
         if (failures) pendingOperations.set(event.toolCallId, operation);
         return undefined;
       }

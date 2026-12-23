@@ -8,7 +8,8 @@ const maxFileBytes = 8 * 1024 * 1024;
 
 export type SystemSshTransport = SshTransport & {
   readFile(path: string): Promise<Buffer>;
-  writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  version?(path:string):Promise<string>;
+  writeFile(path: string, data: string | Uint8Array, expectedVersion?:string): Promise<void>;
 };
 
 export type SystemSshOptions = {
@@ -105,6 +106,16 @@ function fileRequest(q) {
         return { op: "file", data: bytes.toString("base64") };
       } finally { fs.closeSync(fd); }
     }
+    // Use inode and nanosecond timestamps in the same pinned directory as the
+    // eventual rename. Never read a remote file into the host to ask permission.
+    function version() {
+      const st=fs.lstatSync(target,{bigint:true,throwIfNoEntry:false});
+      if (!st) return "absent";
+      if (!st.isFile() || st.nlink !== 1n) throw Error("unsafe version");
+      return [st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs].join(":");
+    }
+    if (q.op === "version") return {op:"version",version:version()};
+    if (q.expectedVersion !== undefined && version() !== q.expectedVersion) return {op:"conflict"};
     const bytes = Buffer.from(q.data, "base64");
     const prior = fs.lstatSync(target, { throwIfNoEntry: false });
     if (bytes.length > limit || (prior && !regular(prior))) throw Error("unsafe write");
@@ -114,6 +125,10 @@ function fileRequest(q) {
     try {
       try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); }
       finally { fs.closeSync(fd); }
+      if (q.expectedVersion !== undefined && version() !== q.expectedVersion) {
+        fs.unlinkSync(temp);
+        return {op:"conflict"};
+      }
       fs.renameSync(temp, target);
     } catch (error) { fs.unlinkSync(temp); throw error; }
     return { op: "written" };
@@ -130,7 +145,7 @@ const address = "\0trutina-" + require("node:crypto").createHash("sha256")
   .update(JSON.stringify([process.getuid(), q.host, q.root, q.jobId])).digest("hex");
 /** Write one delimited protocol record on a channel separate from shell output. */
 function send(value) { process.stdout.write(JSON.stringify({ ...value, jobId: q.jobId }) + "\n"); }
-if (q.op === "read" || q.op === "write") {
+if (q.op === "read" || q.op === "write" || q.op === "version") {
   send(fileRequest(q));
 } else if (q.op === "attach" || q.op === "kill") {
   const client = net.connect({ path: address }, () => client.write(q.jobId + " " + q.op + "\n"));
@@ -312,13 +327,20 @@ export function createSystemSshTransport(options: SystemSshOptions, { launch = s
       if (bytes.length > maxFileBytes) throw Error('超出 SSH 文件大小上限');
       return bytes;
     },
-    async writeFile(name, data) {
+    async version(name){
+      const result=await request({op:'version',path:resolveFile(name)});
+      if(result.op!=='version'||typeof result.version!=='string'||! /^(?:absent|\d+:\d+:\d+:-?\d+:-?\d+)$/.test(result.version))throw Error('SSH 版本读取失败');
+      return result.version;
+    },
+    async writeFile(name, data, expectedVersion) {
       const path = resolveFile(name);
       if (Buffer.byteLength(data) > maxFileBytes) throw Error('超出 SSH 文件大小上限');
       try {
-        const result = await request({ op: 'write', path, data: Buffer.from(data).toString('base64') });
+        const result = await request({ op: 'write', path, expectedVersion, data: Buffer.from(data).toString('base64') });
+        if (result.op==='conflict') throw new Error('SSH 文件版本已变化，请重新读取和审批');
         if (result.op !== 'written') throw Error('SSH 文件写入未确认');
       } catch (cause) {
+        if(cause instanceof Error && cause.message.startsWith('SSH 文件版本已变化'))throw cause;
         throw new Error('SSH 文件写入结果未知，禁止重放', { cause });
       }
     },

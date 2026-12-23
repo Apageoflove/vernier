@@ -5,8 +5,8 @@ import type { SupervisorOperations, SupervisorSpawnInput } from './supervisor-to
 import type { ConversationContext } from './types.ts';
 
 export type PlanNode = Omit<SupervisorSpawnInput,'verifyRunId'|'tier'> & { after?: string[]; verify?: string };
-type Receipt = { id:string; runId?:string; replayed?:boolean;
-  state:'waiting'|'running'|'succeeded'|'blocked'|'failed'|'refused'|'cancelled' };
+type Receipt = { id:string; runId?:string; replayed?:boolean; readyAt?:number; dispatchedAt?:number; endedAt?:number;
+  state:'waiting'|'awaiting-approval'|'running'|'succeeded'|'blocked'|'failed'|'refused'|'cancelled' };
 
 export function planGraph(project:string,nodes:PlanNode[]) {
   if (!Array.isArray(nodes) || nodes.length<2 || nodes.length>8) throw Error('任务图需要 2 至 8 个节点');
@@ -45,36 +45,68 @@ export async function runSupervisorPlan(ctx:ConversationContext,ops:SupervisorOp
   const turn=ctx.turnId();
   const active=()=>!!turn && ctx.turnId()===turn && ctx.access()==='edit' && !signal?.aborted;
   if (!active()) throw Error('需要当前可编辑父轮');
-  const {jobs,depth}=planGraph(ctx.conversation.project,nodes);
+  const {jobs}=planGraph(ctx.conversation.project,nodes);
   const digest=createHash('sha256').update(JSON.stringify([...jobs].sort((a,b)=>a.requestId<b.requestId?-1:1))).digest('hex');
-  const receipts=new Map<string,Receipt>(jobs.map(({requestId:id})=>[id,{id,state:'waiting'}]));
   const until=Date.now()+15_000;
-  for(let wave=1;wave<=Math.max(...depth.values());wave++){
-    const ready=jobs.filter(j=>depth.get(j.requestId)===wave);
-    // The host additionally enforces the root's remaining seats, grants and cost ceiling.
-    for(let i=0;i<ready.length;i+=3) {
-      await Promise.all(ready.slice(i,i+3).map(async job=>{
-        const receipt=receipts.get(job.requestId)!;
-        const parents=job.parents.map(id=>receipts.get(id)!);
-        if (!active()) {receipt.state='cancelled';return;}
-        if (parents.some(r=>!['succeeded','running','waiting'].includes(r.state))) {receipt.state='blocked';return;}
-        if (parents.some(r=>r.state!=='succeeded') || Date.now()>=until) return;
-        const {role,task,acceptance,tokenLimit,allowedPaths}=job;
-        try {
-          const child=await ops.spawn(ctx,{role,task,acceptance,tokenLimit,allowedPaths,tier:'default',
-            requestId:'plan:'+digest.slice(0,32)+':'+job.requestId,
-            ...(job.verify?{verifyRunId:receipts.get(job.verify)!.runId!}:{})}) as {runId:string;replayed:boolean};
-          receipt.runId=child.runId;
-          receipt.replayed=child.replayed;
-          const result=await ops.wait(ctx,child.runId,Math.max(0,until-Date.now()),signal) as
-            {runId:string;status:string;settlement?:{outcome:string}};
-          if(result.runId!==child.runId)throw Error('回执身份不符');
-          receipt.state=result.status==='settled'&&result.settlement?.outcome==='succeeded'?'succeeded':
-            ['running','allocated'].includes(result.status)?'running':'failed';
-        } catch {receipt.state='refused';}
-      }));
-    }
-  }
-  const rows=[...receipts.values()];
+  const rows=await dispatchReady(jobs,3,active,()=>Date.now()<until,async (job,receipts,receipt)=>{
+    const {role,task,acceptance,tokenLimit,allowedPaths}=job;
+    const child=await ops.spawn(ctx,{role,task,acceptance,tokenLimit,allowedPaths,tier:'default',
+      requestId:'plan:'+digest.slice(0,32)+':'+job.requestId,
+      ...(job.verify?{verifyRunId:receipts.get(job.verify)!.runId!}:{})}) as {runId:string;replayed:boolean};
+    if (!child.runId) throw Error('缺少运行标识');
+    receipt.runId=child.runId;
+    receipt.replayed=child.replayed;
+    const result=await ops.wait(ctx,child.runId,Math.max(0,until-Date.now()),signal) as
+      {runId:string;status:string;settlement?:{outcome:string}};
+    if(result.runId!==child.runId) throw Error('回执身份不符');
+    if(result.status==='settled'&&result.settlement?.outcome==='succeeded') return 'succeeded';
+    if(result.status==='cancelled'||result.settlement?.outcome==='cancelled') return 'cancelled';
+    if(result.status==='awaiting-approval') return 'awaiting-approval';
+    return ['running','allocated'].includes(result.status)?'running':'failed';
+  });
   return {digest,receipts:rows,settled:rows.every(r=>r.state==='succeeded')};
+}
+
+/** Recheck only the declared parents after each completion. A timed-out child still owns
+ * its slot. The host also enforces leases, grants and the remaining budget on each spawn. */
+export async function dispatchReady<Job extends {requestId:string;parents:string[]}>(
+  jobs:Job[], slots:number, active:()=>boolean, withinBudget:()=>boolean,
+  execute:(job:Job,receipts:ReadonlyMap<string,Receipt>,receipt:Receipt)=>Promise<Receipt['state']>
+) {
+  const receipts=new Map<string,Receipt>(jobs.map(({requestId:id})=>[id,{id,state:'waiting'}]));
+  const inflight=new Map<string,Promise<void>>();
+  const remaining=new Set(jobs);
+  async function launch(job:Job,receipt:Receipt){
+    receipt.state='running';
+    receipt.dispatchedAt=Date.now();
+    try {
+      receipt.state=await execute(job,receipts,receipt);
+    } catch {
+      receipt.state=active()?'refused':'cancelled';
+    }
+    if (receipt.state!=='running' && receipt.state!=='awaiting-approval') receipt.endedAt=Date.now();
+  }
+  for (;;) {
+    // Repeat propagation when children precede their parent in the submitted plan.
+    const before=remaining.size;
+    for (const job of remaining) {
+      const receipt=receipts.get(job.requestId)!;
+      const parents=job.parents.map(id=>receipts.get(id)!);
+      if (!active()) receipt.state='cancelled';
+      else if (parents.some(p=>['blocked','failed','cancelled','refused'].includes(p.state))) receipt.state='blocked';
+      else {
+        if (!parents.every(p=>p.state==='succeeded')) continue;
+        receipt.readyAt ??= Date.now();
+        const occupied=[...receipts.values()].filter(r=>r.state==='running'||r.state==='awaiting-approval').length;
+        if (occupied>=slots || !withinBudget()) continue;
+        const pending=launch(job,receipt).finally(()=>inflight.delete(receipt.id));
+        inflight.set(receipt.id,pending);
+      }
+      remaining.delete(job);
+    }
+    if (remaining.size!==before && remaining.size) continue;
+    if (!inflight.size) break;
+    await Promise.race(inflight.values());
+  }
+  return [...receipts.values()];
 }

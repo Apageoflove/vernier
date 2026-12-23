@@ -194,3 +194,68 @@ test('manual review cannot write during a read turn or enter a MausBot room', as
     assert.equal(h.spawned.length,0);
   }
 });
+
+test('conflicting receipts, missing timing and blockers create only a local review proposal',async()=>{
+  const h = harness(await tempRuntime(),settings(),async()=>{throw Error('review must not write')});
+  for (const example of ['blocked','timing','conflict']) {
+    const input=summary();
+    if (example==='timing') input.assistantText='单次耗时就是下界。';
+    if (example==='blocked') input.turn.assessment={blocked:2,reasons:['等待授权'],verification:'unverified',delivered:true};
+    if (example==='conflict') input.turn.verification={state:'failed',checks:[]};
+    const result=await runReview(h.ctx,input);
+    assert.equal(result.outcome,'suggested');
+    assert.match(result.changes.proposal!,/待复核/);
+    assert.equal(result.changes.skills.length,0);
+    assert.equal(h.spawned.length,0);
+  }
+});
+
+test('legacy risky learning receipts disable only the associated skill until explicit review',async()=>{
+  const {openChatStore}=await import('../../src/chat/store.ts');
+  const {learningRuns,emptyChanges}=await import('../../src/chat/learning.ts');
+  const {holdUnverifiedReviews}=await import('../../src/chat/review.ts');
+  const {skillSettings}=await import('../../src/chat/skill-settings.ts');
+  const {routeSkills,indexView}=await import('../../src/chat/skill-router.ts');
+  const {listSkills}=await import('../../src/chat/skills.ts');
+  const runtime=await tempRuntime();
+  const store=openChatStore(runtime);
+  try{
+    const manage=skillSettings(runtime,store,()=>[]);
+    const name='time-probe';
+    const content='---\nname: time-probe\ndescription: 检查并发耗时\ntriggers: 并发耗时\n---\n原始技能正文';
+    await manage('skills/create',{name,content});
+    const turn=summary().turn;
+    turn.blocks.push({kind:'text',id:'answer',text:'耗时是不可突破的下界'});
+    const stamp=new Date().toISOString();
+    store.saveConversation({id:turn.conversationId,updatedAt:stamp,createdAt:stamp,project:runtime,title:'test',
+      modelId:null,origin:'user',mode:'chat',thinking:'medium',permission:'ask',pinned:false,archived:false,unread:false,lastStatus:'idle'});
+    store.saveTurn({...turn,startedAt:new Date().toISOString()});
+    const runs=learningRuns(store.db);
+    const receipt=runs.start({conversationId:turn.conversationId,turnId:turn.id,reason:'tools',modelId:null});
+    runs.finish(receipt.id,{outcome:'applied',changes:{...emptyChanges(),skills:[{name,action:'create'}]}});
+    assert.ok(listSkills(runtime).some(s=>s.name===name));
+    await holdUnverifiedReviews(runtime,store);
+    assert.equal(listSkills(runtime).some(s=>s.name===name),false);
+    assert.equal(routeSkills(runtime,'并发耗时').selected.some(s=>s.name===name),false);
+    assert.doesNotMatch(indexView(runtime,128000).text,/time-probe/);
+    assert.match((await manage('skills/view',{name}) as {content:string}).content,/原始技能正文/);
+    await manage('skills/update',{name,enabled:true});
+    await holdUnverifiedReviews(runtime,store);
+    assert.ok(listSkills(runtime).some(s=>s.name===name));
+    assert.equal(runs.get(receipt.id)?.outcome,'applied');
+  }finally{store.db.close();}
+});
+
+test('ordinary open checklist can produce a correction without any write tools',async()=>{
+  const h=harness(await tempRuntime(),settings(),async options=>{
+    assert.deepEqual(options.tools,[]);
+    assert.ok(options.customTools?.every(tool=>tool.name==='skill_view'));
+    return {text:'建议：复核原始回执。',status:'completed',usage:null,modelId:'m',blocks:[]};
+  });
+  const input=summary();
+  input.turn.blocks.push({kind:'notice',id:'notice:requirements',text:'有待核验的交付'});
+  const result=await runReview(h.ctx,input);
+  assert.equal(result.outcome,'suggested');
+  assert.equal(result.changes.skills.length,0);
+  assert.match(result.changes.proposal!,/复核原始回执/);
+});

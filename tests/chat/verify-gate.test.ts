@@ -423,3 +423,12 @@ test('text blocks do not affect the gate assessment', () => {
   assert.equal(gate.required, false);
   assert.equal(gate.open, false);
 });
+
+test('definitions inside answers and legal enum values do not request an execution retry',()=>{
+  const definition='**"全部做完"的范围**取的是四件事（过桥、烧水、洗漱、灌热水袋）全部完成，热水袋灌好即睡。';
+  assert.equal(claimsCompletion(definition,true),false);
+  assert.equal(claimsCompletion('合法状态：completed'),false);
+  for(const claim of ['修复任务全部完成','本轮测试全部通过。','Done.','已完成','全部完成']){
+    assert.equal(claimsCompletion(definition+'\n'+claim,true),true);
+  }
+});

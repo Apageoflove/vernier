@@ -43,7 +43,7 @@ export function adjust(side:Side, current:number, max:number, key:string, shift:
 export function fitActions(items:{id:string;width:number}[], width:number, gap:number) {
   let used = items.reduce((total,item)=>total+item.width+gap,-gap);
   const overflow:string[]=[];
-  for (const id of ['undo','undoOptimize','draft','optimize','context','think','model','queue','steer','deliver']) {
+  for (const id of ['undo','undoOptimize','clarify','draft','optimize','context','think','model','queue','steer','deliver']) {
     if (used<=width) break;
     const item = items.find(item=>item.id===id);
     if (!item) continue;

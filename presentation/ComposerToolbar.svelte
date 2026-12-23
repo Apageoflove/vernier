@@ -1,12 +1,13 @@
 <!-- Single-row toolbar. Secondary actions render in More when the measured width is insufficient. -->
 <script lang="ts">
+  import UsagePanel from './UsagePanel.svelte';
   import VoiceUsage from './VoiceUsage.svelte';
   import {voice,type VoiceView} from './voice.ts';
   import {tick} from 'svelte';
   import {fitActions} from './layout.ts';
   import {modelId,message,type Host,type Delivery} from './composer-host.ts';
   import {ladderFor,type Model} from './composer-media.ts';
-  type Dialog='draft'|'optimize'|'note'|'guidance';
+  type Dialog='clarify'|'draft'|'optimize'|'note'|'guidance';
   type Props={trigger:(text:string)=>void;botMode:boolean;phase:string;toggleVoice:()=>void;H:Host;epoch:number;locked:boolean;pending:boolean;running:boolean;disabled:boolean;sendTitle:string;noteOwners:Set<string>;
     scope:string;reason:string;delivery:Delivery;undo:string;chooseScope:(value:string)=>void;chooseDelivery:(value:Delivery)=>void;
     permissionBusy:(v:boolean)=>void;show:(mode:Dialog)=>void;revert:()=>void;project:()=>void;focus:()=>void;files:(files:File[])=>void};
@@ -15,7 +16,7 @@
   const modes=[
     {value:'ask',title:'手动确认',icon:'shield-ask',hint:'改文件前询问。白名单内的安全命令可以直接运行。'},
     {value:'auto-edit',title:'自动编辑',icon:'shield-edit',hint:'常规项目内编辑直接执行，项目外写入和白名单外命令要确认。'},
-    {value:'full',title:'减少确认',icon:'shield-alert',hint:'常规操作直接执行。删除、外发、失败后的敏感动作仍可能询问。'},
+    {value:'full',title:'减少确认',icon:'shield-alert',hint:'项目内常规操作直接执行。跨目录写入、删除、外发和失败后重试需核对。'},
     {value:'all',title:'全部权限',icon:'unlock',hint:'Windows 隔离不可用时，主会话的前台解释器命令逐次确认。受保护路径、不可逆操作和宿主强制审批依然有效。'}
   ];
   const names:Record<string,string>={balanced:'均衡',fast:'快速',deep:'深入',off:'不思考',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最大',ultra:'超强'};
@@ -31,30 +32,34 @@
       model?.reasoningSpec?.source==='absent'?'服务未声明具体档位，按兼容模式请求':model?.reasoningSpec?.source==='custom'?'使用自定义思考档位':model?.reasoningSpec?.supported?.length||model?.supportedReasoningLevels?.length?'使用模型上报的思考档位':'模型未上报档位，使用通用档位';
     const last=H.state.turns.at(-1),record=conv?.compaction,policy=conv?.compactionPolicy,config=settings?.compaction;
     const valid=policy&&(!id||id===policy.modelId)&&policy.enabled===config?.enabled&&policy.percent===config?.thresholdPercent?policy:null;
-    const used=(!id||last?.modelId===id)&&(record?.status!=='success'||(last?.endedAt||'')>record.at)?last?.usage?.contextTokens:undefined;
-    const size=valid?.effectiveWindow,ratio=size&&used!=null?Math.min(1,used/size):0;
+    const sample=H.stats?.state?.id===conv?.id?H.stats?.state?.summary:undefined;
+    const estimated=record?.status==='success'&&(last?.endedAt||'')<=record.at;
+    const used=estimated?record?.estimatedTokensAfter:(!id||last?.modelId===id||!last)?
+      last?.usage?.contextTokens??sample?.context?.usedTokens??undefined:undefined;
     const count=(n?:number)=>n==null?'未知':n.toLocaleString()+' tokens';
     const windowSize=model?.contextWindowKnown===false||model?.contextWindowSource==='default'?undefined:model?.contextWindow;
+    const size=valid?.effectiveWindow??windowSize,ratio=size&&used!=null?Math.min(1,used/size):0;
     const stages:Record<string,string>={success:'成功',running:'进行中',failed:'失败',timeout:'超时',cancelled:'已取消',interrupted:'上次进程中断，结果未知'};
     const reasons:Record<string,string>={manual:'手动',threshold:'达到门槛',overflow:'上下文溢出'};
     const limits=['目录窗口 '+count(windowSize),'生效窗口 '+count(size),config?.enabled===false?'自动压缩已关闭':
       '自动压缩设置门槛 '+(config?.thresholdPercent!=null?config.thresholdPercent+'%':'未知')+'，生效 token 门槛 '+count(valid?.thresholdTokens),
       valid?.paused?'自动压缩已暂停，下次请求时重新启用。':''].filter(Boolean).join('\n');
-    const status=['最近用量 '+count(used)+'，剩余 '+count(size&&used!=null?Math.max(0,size-used):undefined),
+    const status=['最近用量 '+count(estimated?undefined:used)+'，剩余 '+count(!estimated&&size&&used!=null?Math.max(0,size-used):undefined),
       record?'最近压缩：'+reasons[record.reason]+' · '+stages[record.status]+' · '+new Date(record.at).toLocaleString():'尚无压缩记录',
       record&&['failed','timeout'].includes(record.status)?'原文已保留，可以继续对话或手动重试。':'',
       record?'压缩前估算 '+count(record.tokensBefore)+'，压缩后估算 '+count(record.estimatedTokensAfter):'',
       '实际触发用量：'+(record?.reason==='manual'?'手动调用，自动触发用量未知':'未知')+'，记录以来尝试 '+(record?.attempts||0)+' 次，成功 '+(record?.successes||0)+' 次'].filter(Boolean).join('\n');
     return {conv,model,models,auto,explicit:opts.modelId||null,project:H.project?.(),mode,ladder,selected,disabled,hint,
       hide:disabled||ladder.length<2,modelName:auto?'Auto':models.length?id||'默认模型':'暂无可用模型',
-      ratio,status,limits,compactDisabled:!conv||record?.status==='running',
+      used,size,estimated,turnId:last?.id,ratio,status,limits,compactDisabled:!conv||record?.status==='running',
       warn:!!(valid?.enabled&&!valid.paused&&used!=null&&valid.thresholdTokens!=null&&used>valid.thresholdTokens),
-      context:size&&used!=null?'上下文 '+H.fmt.num(used)+' / '+H.fmt.num(size)+'（'+Math.round(100*ratio)+'%）':'上下文与压缩状态'};
+      context:size&&used!=null?'上下文 '+(estimated?'约 ':'')+H.fmt.num(used)+' / '+H.fmt.num(size)+'（'+Math.round(100*ratio)+'%）':'上下文与压缩状态'};
   });
   let level=$derived(details.selected),levelIndex=$derived(Math.max(0,details.ladder.indexOf(level)));
   const levelTitle=$derived('思考强度：'+(names[level]||level)+' · '+details.hint);
   let bar:HTMLDivElement,tools:HTMLElement,permissions:HTMLElement,picker:HTMLElement,compact:HTMLElement,file:HTMLInputElement;
   let width=$state(1000),hit=$state(32),gap=$state(4),updating=$state(false),expanded=$state(false);
+  let usageOpen=$state(false);
   let help=$state(''),helpTimer=0,compactTimer=0,suppress='';
   let modelsOpen=$state(false),search=$state(''),index=$state(0),vision=$state(false),release:(()=>void)|undefined;
   let popup=$state<HTMLDivElement>()!,query=$state<HTMLInputElement>()!;
@@ -78,6 +83,7 @@
   // Presentation may activate after mount or return to classic without changing the conversation.
   let enhanced=$state(!!document.documentElement.dataset.presentation);
   const options=$derived([
+    {id:'clarify',dom:'btn-prompt-clarify',icon:'message',title:'聊透需求'},
     {id:'draft',dom:'btn-prompt-draft',icon:'list',title:'整理任务描述'},
     {id:'undo',dom:'btn-undo-prompt-draft',icon:'undo',title:'撤销整理',hidden:undo!=='draft'},
     {id:'optimize',dom:'btn-prompt-optimize',icon:'sparkle',title:'优化草稿'},
@@ -97,7 +103,7 @@
   }
   // The classic surface keeps the stop/send pair and inline slider, moving organizers first.
   const overflow=$derived(!enhanced
-    ? options.filter(item=>width<320||running&&width<584&&item.id!=='optimize')
+    ? options.filter(item=>item.id==='clarify'&&width<640||width<320||running&&width<584&&item.id!=='optimize')
         .filter(item=>item.id!=='model'&&item.id!=='think').map(item=>item.id)
     : fitActions(['attach','permission',...(extras?['mention','slash']:[]),...(desktop?['mic']:[]),...(meterVisible?['meter']:[]),...options.filter(x=>!x.hidden).map(x=>x.id),'more','context',
     ...(running?['deliver','stop']:['send'])].map(id=>({id,width:id==='deliver'?hit*2+gap:id==='model'?Math.min(168,Math.max(78,width*.25)):id==='think'?70:hit})),width-(width<400?0:18),gap).filter(id=>desktop&&width<285||id!=='model'&&id!=='think'));
@@ -123,7 +129,8 @@
   /** Overflow controls are anchored to the permanently visible More button. */
   function position(panel:HTMLElement,id:string){
     const anchor=byId(id);
-    H.place(panel,tools.contains(anchor)?byId('btn-composer-tools'):anchor,{side:'top',gap:8,align:'start'});
+    if(panel===compact)panel.style.setProperty('--usage-height',Math.max(160,anchor.getBoundingClientRect().top-16)+'px');
+    H.place(panel,tools.contains(anchor)?byId('btn-composer-tools'):anchor,{side:'top',gap:8,align:panel===compact?'end':'start'});
   }
   /** Release the Escape layer before returning focus to the editing surface. */
   function closePicker(restore=true){
@@ -185,7 +192,7 @@
     try{
       await H.actions.patchCurrent({permission:mode.value});
       if(id===H.state.currentId&&(H.current()||H.state.draft).permission===mode.value)
-        H.toast('已切换为'+mode.title+'，已有审批仍需处理','success');
+        H.toast('已切换为'+mode.title+'，后续操作按新档位检查','success');
     }catch(error){H.toast(message(error),'error');}
     finally{updating=false;permissionBusy(false);}
   }
@@ -224,7 +231,7 @@
     if(id==='model')return openModelPicker();
     if(id==='think')return;
     tools.hidePopover?.();
-    if(id==='draft'||id==='optimize')show(id);else revert();
+    if(id==='draft'||id==='optimize'||id==='clarify')show(id);else revert();
   }
   /** Persist only change, leaving slider input as an immediate local preview. */
   function thinking(value:string){
@@ -239,8 +246,19 @@
     if(document.querySelector(':popover-open:not(#compact-info),dialog[open]')||modelsOpen)return;
     openContext();
   }
-  function openContext(){clearTimeout(compactTimer);compact.showPopover?.();position(compact,'ctx-ring');}
-  const leave=()=>{compactTimer=window.setTimeout(()=>compact.hidePopover?.(),220);};
+  function openContext(){
+    clearTimeout(compactTimer);
+    usageOpen=true;
+    compact.showPopover?.();
+    position(compact,'ctx-ring');
+    void tick().then(()=>{if(usageOpen)position(compact,'ctx-ring');});
+  }
+  function trackPanel(el:HTMLElement){
+    const observer=new ResizeObserver(()=>{if(usageOpen)position(el,'ctx-ring');});
+    observer.observe(el);
+    return {destroy:()=>observer.disconnect()};
+  }
+  const leave=()=>{compactTimer=window.setTimeout(()=>{if(!compact.contains(document.activeElement))compact.hidePopover?.();},260);};
   /** Perform grant revocation through the original host command. */
   async function revoke(){
     const id=H.state.currentId;
@@ -267,12 +285,12 @@
 {/snippet}
 {#snippet commands(more:boolean,left=false)}
   {#each options as item (item.id)}
-    {#if (more||left===['draft','undo','think'].includes(item.id))&&(enhanced||item.id!=='think')&&more===overflow.includes(item.id)}
+    {#if (more||left===['draft','clarify','undo','think'].includes(item.id))&&(enhanced||item.id!=='think')&&more===overflow.includes(item.id)}
 
-      <button type="button" class={item.id==='think'?'icon-btn':'chip'} data-action={item.id} data-label={item.title}
-        id={item.dom} title={item.title} aria-label={item.title} hidden={item.hidden}
+      <button type="button" class={item.id==='think'?'icon-btn':'chip'} data-action={item.id} data-label={item.id==='optimize'?'优化提示词':item.title}
+        id={item.dom} title={item.id==='optimize'?'优化提示词':item.title} aria-label={item.title} hidden={item.hidden}
         disabled={locked||pending||item.id==='think'&&details.hide}
-        aria-haspopup={item.id==='model'?'listbox':item.id==='draft'||item.id==='optimize'?'dialog':undefined}
+        aria-haspopup={item.id==='model'?'listbox':item.id==='draft'||item.id==='optimize'||item.id==='clarify'?'dialog':undefined}
         aria-expanded={item.id==='model'?modelsOpen:undefined}
         popovertarget={item.id==='think'?'think-popover':undefined} onclick={()=>act(item.id)}>
         {#if enhanced&&!more&&(item.id==='model'||item.id==='think')}
@@ -283,7 +301,7 @@
           <span class="route-label">{item.id==='model'?details.modelName.split('/').at(-1):details.disabled?'无思考':names[level]||level}</span>
           <span class="route-caret" aria-hidden="true">⌄</span>
         {:else}{@render icon(item.icon)}{/if}
-        {#if more}{item.title}{/if}
+        {#if more&&!enhanced}{item.id==='optimize'?'优化提示词':item.title}{/if}
       </button>
     {/if}
   {/each}
@@ -298,7 +316,7 @@
   <button type="submit" id="btn-send" data-action="send" data-label={sendTitle} class="round-btn send-btn" {disabled} title={sendTitle} aria-label="发送">{@render icon('arrow-up')}</button>
 {/snippet}
 {#snippet context()}
-  <button type="button" class="ctx-ring" class:warn={details.warn} id="ctx-ring" data-action="context" data-label={details.context}
+  <button type="button" class="ctx-ring" class:warn={details.warn} id="ctx-ring" aria-controls="compact-info" aria-expanded={usageOpen} data-action="context" data-label={details.context}
     title={details.context} aria-label={details.context} onmouseenter={previewContext} onfocus={openContext}
     onmouseleave={leave} onclick={openContext}>
     <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="ring-bg" cx="10" cy="10" r="7"/>
@@ -380,7 +398,7 @@
           <span><strong>{mode.title}</strong></span><span data-check hidden={details.mode.value!==mode.value}>{@render icon('check')}</span>
         </button>
       {/each}
-      <small id="permission-timing" role="none" hidden>切换后，主会话的新工具调用按新档位判断。已有审批仍需处理，已启动的子代理保留原档位。</small>
+      <small id="permission-timing" role="none">此会话 · {details.mode.title}。切换后重新核对待批操作。Windows 隔离不可用时，前台解释器命令须逐次确认。</small>
       <div id="permission-help" role="tooltip" hidden={!help}>{help}</div>
     </div>
     <section class="popover level-picker" id="think-popover" bind:this={picker} popover="auto" ontoggle={e=>{if(e.newState==='open'){position(picker,'thinking-menu');(picker.querySelector<HTMLElement>('[aria-pressed=true]')??byId('think-range')).focus();}}}>
@@ -396,11 +414,17 @@
     </section>
     {#if !overflow.includes('deliver')}{@render deliveryButtons()}{/if}
     {#if !overflow.includes('context')}{@render context()}{/if}
-    <section bind:this={compact} popover="auto" id="compact-info" aria-label="上下文与压缩" onmouseenter={()=>clearTimeout(compactTimer)} onmouseleave={leave}>
-      <strong>上下文与压缩</strong>
+    <section bind:this={compact} popover="auto" id="compact-info" class="usage-pop" use:trackPanel aria-label="上下文与压缩" ontoggle={e=>{usageOpen=e.newState==='open';}} onmouseenter={()=>clearTimeout(compactTimer)} onmouseleave={leave}>
+      {#if usageOpen}
+        {#key details.conv?.id}
+          <UsagePanel {H} id={details.conv?.id} used={details.used} size={details.size} estimated={details.estimated} turnId={details.turnId}/>
+        {/key}
+      {/if}
+      <details class="usage-compression" open={!!details.conv?.compaction}><summary>上下文与压缩</summary>
       <div class="compact-section"><span id="compact-index-label" class="compact-caption">模型目录与配置</span><p id="compact-index" aria-labelledby="compact-index-label">{details.limits}</p></div>
       <div class="compact-section"><span id="compact-status-label" class="compact-caption">会话用量与压缩记录</span><p id="compact-status" aria-labelledby="compact-status-label" aria-live="polite">{details.status}</p></div>
       <button type="button" class="chip" id="run-compact" disabled={locked||running||details.compactDisabled} onclick={()=>H.actions.compact()}>立即压缩</button>
+      </details>
     </section>
     {#if desktop}
       <i class="voice-divider" aria-hidden="true"></i>

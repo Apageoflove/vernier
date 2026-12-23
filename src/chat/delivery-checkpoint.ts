@@ -119,7 +119,19 @@ export function trackDelivery(ctx: Context, text: string) {
   const inputDigest = revisionKey();
   // Use the shared parser only for obligations. Textual hints are neither an inventory nor a write grant.
   const plan = planDeliverables({ project, text, profiles: [] });
-  const items = plan.deliverables;
+  // Mixed Q&A may request a save without specifying whether the file exists.
+  // Observe these writes only. Never turn a discovery hint into a retry grant.
+  const savePaths = (body:string) => {
+    if (!/保存(?:到|至|为)|写入|导出(?:到|为)|\bsave\b/iu.test(body) ||
+        /(?:禁止|无需|不要|不得|执行|部署|运行|提交|删除|上传|发送|并测试)/u.test(body)) return [];
+    const raw=extractPaths(body);
+    const safe=writeDomainOf(raw,project);
+    return safe.length===raw.length ? safe : [];
+  };
+  const saves=new Set(requirements().filter(r=>r.action && r.sourceMessageId===turn.id)
+    .flatMap(r=>savePaths(r.text)));
+  const items:Array<{path:string;operation:'edit'|'create'}>=[...plan.deliverables];
+  for(const path of saves) if(!items.some(item=>item.path===path)) items.push({path,operation:'edit'});
   if (!items.length) return;
   const invalid = items.length > 32 || plan.checks.length > 12 || items.some(i => i.path.length > 300);
   const targets = items.slice(0, 32);
@@ -137,7 +149,7 @@ export function trackDelivery(ctx: Context, text: string) {
   const drift = !mismatch && saved && saved.files.some((file, i) => initial[i] !== (file.receipt ? file.after : file.before));
   let fault = invalid || mismatch || initial.includes(undefined) || !!drift;
   // A bare write has no existence precondition. Only accept an observed result, never infer a creation grant.
-  const receiptOnly = targets.length === 1 && targets[0]?.operation === 'edit' && state.files[0]?.before === null
+  const receiptOnly = saves.size>0 || targets.length === 1 && targets[0]?.operation === 'edit' && state.files[0]?.before === null
     && names.length === 1 && /^(?:请\s*|please\s+)?(?:写入\s*|write\s+(?:to\s+)?)[`"'“‘]?(\S+?)[`"'”’]?[.。]?$/iu.exec(text.trim())?.[1] === names[0];
   const persist = () => { if (!mismatch) store.setState(key, state); };
   const pendingChecks = new Map<string, string>();
@@ -268,7 +280,13 @@ export function trackDelivery(ctx: Context, text: string) {
   function recheckVerifiedWrite(){
     if(!fault&&firstWrite&&state.revision===1&&turn.messages?.length===2)bindFirstWrite(firstWrite,true);
   }
-  return { state, verify, observe, persist, recheckVerifiedWrite, allowSupplement, invalidate() { fault = true; } };
+  function saveReceipt(row:Requirement,stamp:string){
+    if(!row.action || row.sourceMessageId!==turn.id || row.revision!==1 || row.specEvidence)return;
+    const paths=savePaths(row.text);
+    if(!paths.length || paths.some(p=>!saves.has(p)))return;
+    return digest(JSON.stringify([row.id,row.revision,paths,stamp]));
+  }
+  return { state, verify, saveReceipt, observe, persist, recheckVerifiedWrite, allowSupplement, invalidate() { fault = true; } };
 }
 
 export type DeliveryTracker = NonNullable<ReturnType<typeof trackDelivery>>;

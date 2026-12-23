@@ -101,7 +101,7 @@ export type ChatHttpContext = {
   remote?: ReturnType<typeof import('./remote-devices.ts').remoteDevices>;
   worktrees?: ReturnType<typeof import('./worktrees.ts').createWorktrees>;
   /** Whole-conversation usage for the composer stats row (/api/chat/conversations/:id/usage). */
-  usage?: { summary(conversationId: string): MaybePromise<unknown> };
+  usage?: { summary(conversationId: string): MaybePromise<unknown>; details?(conversationId:string):MaybePromise<unknown> };
   /** Assistant mode: settings, assistant conversations and the daily digest (/api/chat/assistant*). */
   assistant?: AssistantService;
   mausRooms?: ReturnType<typeof import('./maus-rooms.ts').createMausRooms>;
@@ -882,11 +882,11 @@ export function createChatHttp(ctx: ChatHttpContext, options: { pingMs?: number 
       return true;
     }
 
-    const usage = /^\/api\/chat\/conversations\/([^/]+)\/usage$/.exec(pathname);
+    const usage = /^\/api\/chat\/conversations\/([^/]+)\/usage(\/requests)?$/.exec(pathname);
     if (usage && ctx.usage) {
       get();
       const usageId = segment(usage[1] ?? '');
-      await h.send(await h.call(() => ctx.usage!.summary(usageId)));
+      await h.send(await h.call(() => usage[2] && ctx.usage!.details ? ctx.usage!.details(usageId) : ctx.usage!.summary(usageId)));
       return true;
     }
 
@@ -1207,8 +1207,9 @@ function idBody(body: Body): string {
 }
 
 function conversationPatch(body: Body): Parameters<ChatEngine['updateConversation']>[1] {
-  only(body, ['title', 'pinned', 'archived', 'modelId', 'autoRoute', 'permission', 'thinking', 'unread', 'project']);
+  only(body, ['title', 'pinned', 'archived', 'modelId', 'autoRoute', 'permission', 'thinking', 'unread', 'project', 'expectedRevision']);
   const patch: Parameters<ChatEngine['updateConversation']>[1] = {};
+  if (body.expectedRevision !== undefined) patch.expectedRevision = int(body.expectedRevision,'expectedRevision',0,Number.MAX_SAFE_INTEGER);
   if (body.title !== undefined) patch.title = str(body.title, 'title', 200);
   if (body.pinned !== undefined) patch.pinned = bool(body.pinned, 'pinned');
   if (body.archived !== undefined) patch.archived = bool(body.archived, 'archived');

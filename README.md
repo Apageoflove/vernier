@@ -1,5 +1,7 @@
 # VERNIER
 
+[Linux 工作台启动与测试](#linux-工作台)
+
 VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里，你可以按对话轮次查看命令输出和文件差异，重新打开项目后继续上次的工作。
 
 **[下载 Windows x64 免安装版](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)** · [发布记录](https://github.com/Apageoflove/vernier/releases) · [开发文档](docs/trutina-current-guide.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
@@ -34,10 +36,47 @@ VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里
 
 ## 从源码运行
 
+### Linux 工作台
+
+使用 Bash、Git、Node.js 24.16 或更高版本以及 npm。这里启动浏览器工作台，页面顶部的 Windows 压缩包只适用于 Windows。建议先在用户主目录中用一个空目录试跑。
+
+```bash
+mkdir -p "$HOME/vernier-r2"
+cd "$HOME/vernier-r2" &&
+git clone --single-branch --branch codex/vernier-r2-linux https://github.com/Apageoflove/vernier.git &&
+cd vernier
+```
+
+在克隆出的 `vernier` 目录里执行下面的命令。把 Pi 安装到相邻目录，并保留它自己的嵌套依赖。无需 sudo，也不修改系统的全局 npm 目录。
+
+```bash
+pi="$PWD/../pi-agent/npm-global"
+mkdir -p "$pi" &&
+npm install --prefix "$pi" --install-strategy=nested --ignore-scripts --no-save --package-lock=false @earendil-works/pi-coding-agent@1.6.0 &&
+test -f "$pi/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js" &&
+HARNESS_DATA_ROOT="$HOME/vernier-r2/data" node src/cli.ts workbench
+```
+
+在同一台电脑的浏览器里打开终端打印的本机地址。链接含有会话凭证，请勿转发。先确认页面能打开，再按需配置模型。按 `Ctrl+C` 停止服务。再次启动时在仓库目录运行 `HARNESS_DATA_ROOT="$HOME/vernier-r2/data" node src/cli.ts workbench`。
+
+用独立目录运行离线测试，检查 Bash 权限、需求记录、命令调度和用量统计。Linux 实机结果待验证。
+
+```bash
+(
+  export HARNESS_DATA_ROOT="$HOME/vernier-r2/test-data"
+  export HARNESS_TRUTINA_OFFLINE=1 HARNESS_MAGPIE_URL=http://127.0.0.1:1
+  export TMPDIR="$HARNESS_DATA_ROOT/tmp"
+  mkdir -p "$TMPDIR" &&
+  node --test tests/chat/permissions-linux.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
+)
+```
+
+### Windows 工作台
+
 开发环境需要 Node.js 24.16 或更高版本、npm 和 Git。在 Windows PowerShell 中进入一个新的、可写的非系统盘目录，执行以下命令。
 
 ```powershell
-git clone https://github.com/Apageoflove/vernier.git
+git clone --branch codex/vernier-r2-linux https://github.com/Apageoflove/vernier.git
 Set-Location vernier
 npm install --global --prefix "..\pi-agent\npm-global" --ignore-scripts "@earendil-works/pi-coding-agent@1.6.0"
 $env:HARNESS_DATA_ROOT = Join-Path $PWD ".local"

@@ -25,7 +25,7 @@ export type Host={
   assistant?:{active():boolean;lockedReason(conv:Conversation|null):string;placeholder():string};
   automation?:{isActive():boolean}; turnScopeReason?(text:string):string;
   presentation?:{ready?():boolean;anchor?(control:HTMLElement):HTMLElement};
-  sessionMemory?:{open():void;onConversationChange(id:string|null):void};stats?:{sync():void};
+  sessionMemory?:{open():void;onConversationChange(id:string|null):void};stats?:{sync():void;state?:{id:string|null;summary:import('../src/chat/types.ts').ConversationUsage|null;live?:{tokensPerSecond?:number}|null}};
   fmt:{base(path:string):string;num(n:number):string};
   settings:{open(section:string):void};plugins?:{show():void};view:{render():void};panels:{reset():void};
   projects:{choose(current:string|null):Promise<string|null>;
@@ -36,6 +36,8 @@ export type Host={
   icon(name:string,cls?:string):Node;base64Url(data:string,mime:string):string;
   lightbox(items:object[],index:number,actions:{onRemove?(i:number):void;onClose():void}):void;
   api:{
+    usage(id:string):Promise<import('../src/chat/types.ts').ConversationUsage>;
+    usageRequests(id:string):Promise<import('./usage-view.ts').RequestData>;
     skillSettings(path:'skills/route-preview',body:object):Promise<{selected:{name:string}[]}>;
     skillSettings(path:'prompt-optimize',body:object):Promise<Optimization>;
     skillSettings(path:'prompt-optimize/validate',body:object):Promise<{reason:string|null}>;

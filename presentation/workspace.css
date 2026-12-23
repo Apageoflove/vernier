@@ -1,5 +1,6 @@
 @import "./voice.css";
 @import "./refinement.css";
+@import "./usage-panel.css";
 /* Keep the editor, settings controls and stream usable when either side rail expands. */
 /* The desktop disallows inline style attributes, including on Svelte action hosts. */
 .chat-contents{display:contents}

@@ -1,5 +1,6 @@
 /** Durable, branch-visible user requirements and their status history. */
 import { manuscriptParts, requestsCoverage, coverageReport, coverageComplete, type ParagraphCoverage } from './paragraph-coverage.ts';
+import { actionRequired, missingAnswers, numberedQuestions } from './numbered-questions.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ToolDefinition } from './types.ts';
@@ -13,7 +14,12 @@ type LedgerErrorCode = 'REQUIREMENT_NOT_VISIBLE' | 'HOST_MANAGED_REQUIREMENT' | 
 class LedgerUpdateError extends Error {
   constructor(code: LedgerErrorCode, message: string) { super(`[${code}] ${message}`); }
 }
-export type Requirement = { kind?: 'paragraph-coverage'; id: string; revision?: number; specEvidence?: SpecEvidence[]; turnId: string | null; sourceMessageId: string; text: string; quote: string; status: Status; evidence: string; createdAt: string; updatedAt: string };
+const agentUpdate = {
+  id: Type.String({ minLength: 1 }),
+  status: Type.Union(['open', 'in_progress', 'done', 'blocked', 'pending', 'completed'].map(value => Type.Literal(value))),
+  evidence: Type.Optional(Type.String()),
+};
+export type Requirement = { action?: true; question?: number; kind?: 'paragraph-coverage'; id: string; revision?: number; specEvidence?: SpecEvidence[]; turnId: string | null; sourceMessageId: string; text: string; quote: string; status: Status; evidence: string; createdAt: string; updatedAt: string };
 export function splitRequirements(text: string): string[] {
   return text.split(/\r?\n|[；;]|(?:^|\s)(?:\d+[.)、]|[-*])\s+|(?:[，,。]\s*)?(?:另外|还有|并且|以及)|[，,]\s*再|\balso\b|\band then\b/imu).map(s => s.trim()).filter(Boolean);
 }
@@ -25,7 +31,7 @@ export function isConversational(text: string) {
   return /[?？吗呢嘛]\s*$|谁|什么|怎么|哪|为何|为什么|多少|几|^(who|what|why|how|where|when|which)\b|^(hi|hello|hey|你好|您好|在吗|嗨|哈喽|谢谢|thanks?|ok|好的?|嗯)(?![a-z])/iu.test(t);
 }
 // Chit-chat captured by older builds stays in the database but is neither shown nor counted as work.
-function legacyChat(i: Requirement) { return !i.kind && !!i.turnId && i.status === 'open' && i.text === i.quote && isConversational(i.text); }
+function legacyChat(i: Requirement) { return !i.question && !i.kind && !!i.turnId && i.status === 'open' && i.text === i.quote && isConversational(i.text); }
 export function visibleRequirements(items: Requirement[]) { return items.filter(i => !legacyChat(i)); }
 export function openRequirements(items: Requirement[]) {
   return items.filter(i => i.status !== 'done' && i.status !== 'dropped-by-user' && !legacyChat(i));
@@ -92,15 +98,17 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
     }
     return items;
   }
-  function add(id: string, turnId: string | null, sourceMessageId: string, text: string, kind?: Requirement['kind'], quote = text.trim()) {
+  function add(id: string, turnId: string | null, sourceMessageId: string, text: string, kind?: Requirement['kind'], quote = text.trim(), question?: number, action=false) {
     if (!text.trim()) throw new Error('需求文本不能为空');
     const stamp = new Date().toISOString();
-    const item: Requirement = { ...(kind ? { kind } : {}), id: randomUUID(), revision: 1, turnId, sourceMessageId, text: text.trim(), quote, status: 'open', evidence: '', createdAt: stamp, updatedAt: stamp };
+    const item: Requirement = { ...(question ? {question} : {}), ...(kind ? { kind } : {}), id: randomUUID(), revision: 1, turnId, sourceMessageId, text: text.trim(), quote, status: 'open', evidence: '', createdAt: stamp, updatedAt: stamp };
+    if(action)item.action=true;
     db.prepare('INSERT INTO chat_requirements VALUES(?,?,?,?)').run(item.id, id, turnId, JSON.stringify(item));
     return item;
   }
-  function update(id: string, patch: Record<string, unknown>, user: boolean) {
-    const item = list(id).find(i => i.id === patch.id);
+  function prepare(item: Requirement | undefined, patch: Record<string, unknown>, user: boolean) {
+    if (patch.status === 'completed') patch = {...patch,status:'done'};
+    if (patch.status === 'pending') patch = {...patch,status:'open'};
     if (!item) throw new LedgerUpdateError('REQUIREMENT_NOT_VISIBLE', '找不到当前分支的需求。用 ledger_read 获取需求 ID。');
     if (item.kind === 'paragraph-coverage') throw new LedgerUpdateError('HOST_MANAGED_REQUIREMENT', '段号覆盖由引擎根据实际交付正文核验。请继续交付正文。');
     if (item.status === 'dropped-by-user' && !user) throw new LedgerUpdateError('REQUIREMENT_CANCELLED', '这项需求已由用户取消。请继续处理其他需求。');
@@ -108,6 +116,10 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
     if (patch.text !== undefined) {
       if (!user || typeof patch.text !== 'string' || !patch.text.trim()) throw new LedgerUpdateError('INVALID_REQUIREMENT_TEXT', '无效的需求文本。只有用户可以编辑需求原文。');
       item.text = patch.text.trim(); item.status = 'open'; item.evidence = '';
+      if(item.question || item.action){
+        if(actionRequired(item.text))item.action=true;
+        else delete item.action;
+      }
     }
     if (patch.status !== undefined) {
       if (!statuses.includes(patch.status as Status) || (!user && patch.status === 'dropped-by-user')) throw new LedgerUpdateError('INVALID_REQUIREMENT_STATUS', '无效的需求状态。代理可以使用 open、in_progress、done 或 blocked。');
@@ -116,10 +128,14 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
       if (patch.status === 'done' && item.specEvidence && (patch.text !== undefined || !acceptedRuns(item)?.length)) {
         throw new LedgerUpdateError('REQUIREMENT_EVIDENCE_REQUIRED', '请先对当前需求修订的每个关联任务完成宿主验收。');
       }
-      if (patch.text === undefined && item.status === patch.status && item.evidence === evidence) return item;
+      if (patch.text === undefined && item.status === patch.status && item.evidence === evidence) return {item, changed:false, revise:false};
       item.status = patch.status as Status; item.evidence = evidence;
     }
-    return saveUpdate(id, item, patch.text !== undefined || wasDropped !== (item.status === 'dropped-by-user'));
+    return {item, changed:true, revise:patch.text !== undefined || wasDropped !== (item.status === 'dropped-by-user')};
+  }
+  function update(id: string, patch: Record<string, unknown>, user: boolean) {
+    const change = prepare(list(id).find(i => i.id === patch.id), patch, user);
+    return change.changed ? saveUpdate(id, change.item, change.revise) : change.item;
   }
   /** Allocate spec versions in the insert, including hidden branches so a fork cannot revive their receipts. */
   function saveUpdate(id: string, item: Requirement, revise = false) {
@@ -138,9 +154,36 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
     return item;
   }
   function tool(id: string): ToolDefinition {
-    return { name: 'ledger_update', label: '更新需求', description: 'Update a requirement by ID with specific evidence for done or a reason for blocked.', parameters: Type.Object({ id: Type.String(), status: Type.String(), evidence: Type.Optional(Type.String()) }), async execute(_call, args) {
-      const item = update(id, args as Record<string, unknown>, false);
-      return { content: [{ type: 'text', text: `${item.id}: ${item.status}` }], details: {} };
+    return { name: 'ledger_update', label: '更新需求',
+      description: 'Update by id or submit updates together. Use open, in_progress, done (with evidence) or blocked (with reason). pending=open, completed=done. Self-reports do not verify work. Stop when only unchanged blockers remain.',
+      parameters: Type.Object({ id:Type.Optional(agentUpdate.id), status:Type.Optional(agentUpdate.status),
+        evidence:agentUpdate.evidence, updates:Type.Optional(Type.Array(Type.Object(agentUpdate),{minItems:1,maxItems:50})) }),
+      async execute(_call, args) {
+      const input = args as Record<string, unknown>;
+      const batch = input.updates ?? [input];
+      if (!Array.isArray(batch) || !batch.length || batch.length > 50 || (input.updates && ('id' in input || 'status' in input))) {
+        throw new Error('请提交单项或 1–50 条 updates。');
+      }
+      db.exec('SAVEPOINT ledger_batch');
+      try {
+        const rows = new Map(list(id).map(item => [item.id,item]));
+        const changes = batch.map(patch => {
+          if (!patch || typeof patch.id !== 'string' || !patch.status || 'text' in patch) throw new Error('每项都需要 id 和 status。');
+          const item = rows.get(patch.id);
+          if(item?.action && ['completed','done'].includes(patch.status) && item.status!=='done'){
+            throw new LedgerUpdateError('REQUIREMENT_EVIDENCE_REQUIRED','执行任务需要对应操作的宿主回执，不能用口头确认结案。');
+          }
+          rows.delete(patch.id); // Duplicate IDs would make the result order-dependent.
+          return prepare(item, patch, false);
+        });
+        for (const change of changes) if (change.changed) saveUpdate(id,change.item,change.revise);
+        db.exec('RELEASE ledger_batch');
+        const text = changes.map(({item}) => item.id + ': ' + item.status).join('\n');
+        return {content:[{type:'text',text}], details:{changed:changes.some(change=>change.changed)}};
+      } catch (error) {
+        db.exec('ROLLBACK TO ledger_batch; RELEASE ledger_batch');
+        throw error;
+      }
     } };
   }
   function readTool(id: string): ToolDefinition {
@@ -169,7 +212,42 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
         return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
       } };
   }
-  return { list, add, update, tool, readTool,
+  // A discarded branch cannot contribute blockers to the active conversation.
+  const blockedRows = db.prepare(`SELECT v.conversation, v.item FROM (${visibleRequirementRows}
+    AND (r.turn IS NULL OR (coalesce(json_extract(t.json,'$.undone'),0)=0 AND json_extract(t.json,'$.withdrawnAt') IS NULL))
+    AND (? IS NULL OR r.conversation=?)) v WHERE json_extract(v.item,'$.status')='blocked'`);
+  function blockers(id?: string) {
+    const result = new Map<string,string[]>();
+    for (const row of blockedRows.all(id ?? null,id ?? null)) {
+      const item = JSON.parse(String(row.item)) as Requirement;
+      const key = String(row.conversation);
+      if (!result.has(key)) result.set(key,[]);
+      result.get(key)!.push((item.evidence || item.text).slice(0,240));
+    }
+    return result;
+  }
+  return { list, add, update, tool, readTool, blockers,
+    recordAnswers(id:string,turnId:string,answer:string,previous:Record<string,number>={}) {
+      const items=list(id).filter(r=>r.turnId===turnId && r.status!=='dropped-by-user' &&
+        r.question && !r.action && !actionRequired(r.text) && !r.specEvidence && r.sourceMessageId===turnId);
+      if (!items.length) return previous;
+      const prompts=new Map(items.map(r=>[r.question!,r.text]));
+      const missing=new Set(missingAnswers(answer,[...prompts.keys()],prompts));
+      const answered={...previous};
+      db.exec('SAVEPOINT answer_delivery');
+      try {
+        for (const item of items) {
+          if (missing.has(item.question!) || item.status==='blocked') continue;
+          answered[item.id]=item.revision??1;
+          if(item.status!=='done') saveUpdate(id,{...item,status:'done',evidence:'已定位第 '+item.question+' 问答复，内容待独立核验'});
+        }
+        db.exec('RELEASE answer_delivery');
+        return answered;
+      } catch(error) {
+        db.exec('ROLLBACK TO answer_delivery; RELEASE answer_delivery');
+        throw error;
+      }
+    },
     recordCoverage(id: string, coverage: ParagraphCoverage) {
       const item = list(id).find(i => i.id === coverage.itemId);
       if (item?.kind !== 'paragraph-coverage') return;
@@ -188,6 +266,18 @@ export function requirementLedger(db: DatabaseSync, readSpecEvidence?: ReadSpecE
         return;
       }
       const request = inline && /摘要|总结|概括|逐[段句]校对/u.test(instruction) ? instruction : text;
+      const questions = numberedQuestions(request);
+      if (questions) {
+        const prior = list(id).filter(r => r.turnId === turn && r.sourceMessageId === source);
+        for (const [index, part] of questions.items.entries()) {
+          // Store the complete source once. Every sibling links to the same message.
+          if (!prior.some(r => r.question === index+1)) add(id, turn, source, part, undefined, index===0?request:part, index+1, actionRequired(part));
+        }
+        for(const extra of questions.extras){
+          if(!prior.some(row=>row.text===extra))add(id,turn,source,extra,undefined,extra,undefined,actionRequired(extra));
+        }
+        return;
+      }
       for (const part of splitRequirements(request)) if (!isConversational(part)) add(id, turn, source, part);
     },
   };

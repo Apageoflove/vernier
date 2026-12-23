@@ -389,9 +389,23 @@
     H.composer.sync();
   }
 
+  // One ordering rule for stream events, reconnects, detail fetches and PATCH replies.
+  function snapshot(c, before, fields) {
+    const current = S.convs.get(c.id);
+    if (!current) return c;
+    if (current.revision != null && (c.revision ?? -1) < current.revision) return current;
+    if (c.revision == null && before && current !== before) {
+      // Older hosts cannot order snapshots. Merge only fields owned by this request.
+      if (!fields) return current;
+      const next = {...current};
+      for (const key of Object.keys(fields)) if (key in c && before[key] === current[key]) next[key] = c[key];
+      return next;
+    }
+    return c;
+  }
   function onConversation(c) {
     if (!c || !c.id) return;
-    S.convs.set(c.id, c);
+    S.convs.set(c.id, snapshot(c));
     if (c.id === S.currentId) {
       updateHeader();
       H.composer.sync();
@@ -402,7 +416,8 @@
   }
 
   async function markRead(id) {
-    try { const c = await H.api.update(id, { unread: false }); S.convs.set(c.id, c); H.sidebar.schedule(); } catch { /* not critical */ }
+    const before = S.convs.get(id);
+    try { const c = await H.api.update(id, { unread: false }); if (S.convs.has(id)) S.convs.set(id, snapshot(c,before,{unread:false})); H.sidebar.schedule(); } catch { /* not critical */ }
   }
 
   let refetchTimer = 0;
@@ -415,9 +430,10 @@
     const id = S.currentId;
     if (!id) return;
     try {
+      const before = S.convs.get(id);
       const data = await H.api.conversation(id);
-      if (request !== openRequest || S.currentId !== id) return;
-      S.convs.set(id, data.conversation);
+      if (request !== openRequest || S.currentId !== id || !S.convs.has(id)) return;
+      S.convs.set(id, snapshot(data.conversation,before));
       S.turns = data.turns || [];
       S.branchOptions = { id, versions: data.versions ?? [] };
       stream.reset();
@@ -523,8 +539,14 @@
   let firstAfterConnect = false, everConnected = false;
   async function resync() {
     try {
+      const before = new Map(S.convs);
       const b = await H.api.bootstrap();
-      S.convs = new Map((b.conversations || []).map(c => [c.id, c]));
+      const fresh = new Map();
+      for (const c of b.conversations || []) {
+        if (!before.has(c.id) || S.convs.has(c.id)) fresh.set(c.id,snapshot(c,before.get(c.id)));
+      }
+      for (const [id,c] of S.convs) if (!fresh.has(id) && before.get(id)!==c) fresh.set(id,c);
+      S.convs = fresh;
       S.models = b.models || S.models;
       S.relayOrder = Object.freeze([...(b.relayOrder ?? [])]);
       if (b.settings) {
@@ -606,9 +628,10 @@
     }
     H.sidebar.render();
     try {
+      const before = S.convs.get(id);
       const data = await H.api.conversation(id);
-      if (request !== openRequest || S.currentId !== id) return;
-      S.convs.set(id, data.conversation);
+      if (request !== openRequest || S.currentId !== id || !S.convs.has(id)) return;
+      S.convs.set(id, snapshot(data.conversation,before));
       headerProject = undefined;
       S.turns = data.turns || [];
       S.branchOptions = { id, versions: data.versions ?? [] };
@@ -670,7 +693,7 @@
         assertCurrent();
       }
       onCreated?.(conv.id);
-      S.convs.set(conv.id, conv);
+      S.convs.set(conv.id, snapshot(conv));
       S.currentId = conv.id;
       localStorage.setItem('zh.v2.current', conv.id);
       S.turns = [];
@@ -702,9 +725,9 @@
       conv = await H.api.createConversation(body);
     }
     assertCurrent();
-    S.convs.set(conv.id, conv);
+    S.convs.set(conv.id, snapshot(conv));
     if (S.draft.thinking && S.draft.thinking !== conv.thinking) {
-      try { conv = await H.api.update(conv.id, { thinking: S.draft.thinking }); S.convs.set(conv.id, conv); } catch { /* keep default */ }
+      try { conv = await H.api.update(conv.id, { thinking: S.draft.thinking }); S.convs.set(conv.id, snapshot(conv)); } catch { /* keep default */ }
       assertCurrent();
     }
     onCreated?.(conv.id);
@@ -942,8 +965,18 @@
 
   async function patch(id, change) {
     try {
-      const c = await H.api.update(id, change);
-      S.convs.set(c.id, c);
+      const before = S.convs.get(id);
+      const payload = 'permission' in change && before?.revision != null
+        ? {...change, expectedRevision:before.revision} : change;
+      let response;
+      try { response = await H.api.update(id,payload); }
+      catch (error) {
+        if (error.status === 409 && S.convs.has(id)) onConversation((await H.api.conversation(id)).conversation);
+        throw error;
+      }
+      if (response.id !== id || !S.convs.has(id)) return null;
+      const c = snapshot(response,before,change);
+      S.convs.set(id,c);
       if (c.id === S.currentId) { updateHeader(); H.composer.sync(); }
       H.sidebar.schedule();
       return c;
