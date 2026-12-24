@@ -106,7 +106,10 @@ test('a minimal child environment forces F-drive temp and cache and carries no p
   assert.equal(env.TEMP, env.TMP);
   assert.equal(env.TMP, env.TMPDIR);
   // Nothing beyond the OS start-up variables, the forced layout and the explicit extras.
-  const allowed = new Set([...Object.keys(forcedCacheEnv()), 'ELECTRON_RUN_AS_NODE', 'SystemRoot', 'SystemDrive', 'WINDIR', 'COMSPEC', 'PATHEXT', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE']);
+  const osKeys = isWindows
+    ? ['SystemRoot', 'SystemDrive', 'WINDIR', 'COMSPEC', 'PATHEXT', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE']
+    : ['LANG', 'LC_ALL'];
+  const allowed = new Set([...Object.keys(forcedCacheEnv()), 'ELECTRON_RUN_AS_NODE', ...osKeys]);
   for (const key of Object.keys(env)) assert.ok(allowed.has(key), `unexpected inherited variable ${key}`);
 });
 
