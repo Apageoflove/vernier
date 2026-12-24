@@ -1,0 +1,104 @@
+name: Linux x64 desktop preview
+on:
+  push:
+    branches: [codex/vernier-linux-packaging]
+permissions:
+  contents: read
+env:
+  SOURCE_REV: 799535e922a6aff70b99d2f44f337b2e577a6ea7
+  HARNESS_TRUTINA_OFFLINE: '1'
+  HARNESS_MAGPIE_URL: 'http://127.0.0.1:1'
+  npm_config_fetch_retries: '2'
+  npm_config_fetch_timeout: '20000'
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage the exact public R2 revision alongside CI scripts
+        run: |
+          git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
+          git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - name: Confirm source and install locked dependencies
+        run: |
+          mkdir -p ../pi-agent/npm-global
+          cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
+          npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
+          sed -i 's|https://registry.npmmirror.com/|https://registry.npmjs.org/|g' desktop/package-lock.json
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          git restore -- desktop/package-lock.json
+      - name: Linux permissions and R2 regression
+        run: |
+          export HARNESS_DATA_ROOT="$RUNNER_TEMP/test-data"
+          mkdir -p "$HARNESS_DATA_ROOT"
+          node --test tests/chat/permissions-linux.test.ts tests/chat/write-roots.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
+      - name: Prepare disposable Ubuntu display and packaging utilities
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -y --no-install-recommends install xvfb xauth imagemagick squashfs-tools libgtk-3-0 libasound2 libnss3 libgbm1
+      - name: Build desktop packages
+        run: bash .github/linux-x64/build.sh
+      - name: Test generated packages in a virtual display
+        run: bash .github/linux-x64/check.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vernier-linux-x64
+          path: |
+            ${{ runner.temp }}/packages/VERNIER-Linux-amd64.deb
+            ${{ runner.temp }}/packages/VERNIER-Linux-x64.AppImage
+            ${{ runner.temp }}/packages/VERNIER-Linux-x64.tar.gz
+            ${{ runner.temp }}/packages/SHA256SUMS
+          compression-level: 0
+          retention-days: 5
+          if-no-files-found: error
+  regression:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage the exact public R2 revision alongside CI scripts
+        run: |
+          git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
+          git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - name: Prepare isolated dependencies
+        run: |
+          mkdir -p ../pi-agent/npm-global
+          cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
+          npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
+      - name: Install desktop and UI dependencies
+        run: |
+          for dir in desktop presentation; do
+            sed -i 's|https://registry.npmmirror.com/|https://registry.npmjs.org/|g' "$dir/package-lock.json"
+            timeout 90 npm ci --fetch-retries=1 --prefix "$dir" --ignore-scripts --no-audit --no-fund
+            git restore -- "$dir/package-lock.json"
+          done
+      - name: Install headless test browser
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools/playwright"
+          timeout 60 npm install --prefix "$RUNNER_TEMP/tools/playwright" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts @playwright/test@1.58.0
+          google-chrome --version
+      - name: Run offline regression inventory
+        run: |
+          export HARNESS_DATA_ROOT="$RUNNER_TEMP/data" HARNESS_PYTHON=python3
+          export TRUTINA_UI_MODULES="$PWD/presentation/node_modules" HARNESS_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tools"
+          export HARNESS_LOCAL_UI_CHROMIUM=$(command -v google-chrome)
+          export TMPDIR="$HARNESS_DATA_ROOT/tmp" NODE_PATH="$PWD/desktop/node_modules"
+          mkdir -p "$TMPDIR"
+          # Keep test scratch and the simulated publication directory in this job only.
+          mkdir -p "F:/harness/tmp"
+          git ls-files -z 'tests/*.test.*' 'scripts/*.test.*' 'desktop/test/*.test.*' | xargs -0 xvfb-run -a node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-concurrency=3 --test-timeout=60000
