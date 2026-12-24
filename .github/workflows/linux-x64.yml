@@ -85,14 +85,16 @@ jobs:
           done
       - name: Install headless test browser
         run: |
-          mkdir -p "$RUNNER_TEMP/tools"
-          timeout 60 npm install --prefix "$RUNNER_TEMP/tools" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts playwright@1.58.0
-          timeout 100 "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install chromium --only-shell
+          mkdir -p "$RUNNER_TEMP/tools/playwright"
+          timeout 60 npm install --prefix "$RUNNER_TEMP/tools/playwright" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts @playwright/test@1.58.0
+          google-chrome --version
       - name: Run offline regression inventory
         run: |
           export HARNESS_DATA_ROOT="$RUNNER_TEMP/data" HARNESS_PYTHON=python3
           export TRUTINA_UI_MODULES="$PWD/presentation/node_modules" HARNESS_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tools"
-          export HARNESS_LOCAL_UI_CHROMIUM=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          export HARNESS_LOCAL_UI_CHROMIUM=$(command -v google-chrome)
           export TMPDIR="$HARNESS_DATA_ROOT/tmp" NODE_PATH="$PWD/desktop/node_modules"
           mkdir -p "$TMPDIR"
-          git ls-files -z 'tests/*.test.*' 'scripts/*.test.*' 'desktop/test/*.test.*' | xargs -0 node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-concurrency=3 --test-timeout=60000
+          # Keep test scratch and the simulated publication directory in this job only.
+          mkdir -p "F:/harness/tmp"
+          git ls-files -z 'tests/*.test.*' 'scripts/*.test.*' 'desktop/test/*.test.*' | xargs -0 xvfb-run -a node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-concurrency=3 --test-timeout=60000
