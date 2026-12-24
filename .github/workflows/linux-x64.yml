@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_REV: f846515ae113413d7f6414194a3f2478471d73cf
+  SOURCE_REV: afe18f9f20aaade9548aeb0bd6e7ae24c9deec02
   HARNESS_TRUTINA_OFFLINE: '1'
   HARNESS_MAGPIE_URL: 'http://127.0.0.1:1'
   npm_config_fetch_retries: '2'
@@ -19,13 +19,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Stage the exact public R2 revision alongside CI scripts
+        run: |
+          git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
+          git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '24.16.0'
           package-manager-cache: false
       - name: Confirm source and install locked dependencies
         run: |
-          git diff --exit-code "$SOURCE_REV" HEAD -- . ':(exclude).github/'
           mkdir -p ../pi-agent/npm-global
           cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
           npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
@@ -36,7 +39,7 @@ jobs:
         run: |
           export HARNESS_DATA_ROOT="$RUNNER_TEMP/test-data"
           mkdir -p "$HARNESS_DATA_ROOT"
-          node --test tests/chat/permissions-linux.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
+          node --test tests/chat/permissions-linux.test.ts tests/chat/write-roots.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
       - name: Prepare disposable Ubuntu display and packaging utilities
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
@@ -58,7 +61,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Stage the exact public R2 revision alongside CI scripts
+        run: |
+          git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
+          git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '24.16.0'
@@ -73,8 +81,9 @@ jobs:
             npm ci --prefix "$dir" --ignore-scripts --no-audit --no-fund
             git restore -- "$dir/package-lock.json"
           done
-          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund --ignore-scripts playwright@1.58.0
-          "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install chromium --only-shell
+          echo "Installing test browser"
+          npm install --prefix "$RUNNER_TEMP/tools" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts playwright@1.58.0
+          timeout 100 "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install chromium --only-shell
       - name: Run offline regression inventory
         run: |
           export HARNESS_DATA_ROOT="$RUNNER_TEMP/data" HARNESS_PYTHON=python3
