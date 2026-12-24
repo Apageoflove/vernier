@@ -51,7 +51,11 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: vernier-linux-x64
-          path: ${{ runner.temp }}/packages/
+          path: |
+            ${{ runner.temp }}/packages/VERNIER-Linux-amd64.deb
+            ${{ runner.temp }}/packages/VERNIER-Linux-x64.AppImage
+            ${{ runner.temp }}/packages/VERNIER-Linux-x64.tar.gz
+            ${{ runner.temp }}/packages/SHA256SUMS
           compression-level: 0
           retention-days: 5
           if-no-files-found: error

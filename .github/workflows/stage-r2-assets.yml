@@ -1,0 +1,45 @@
+name: Stage verified R2 assets in the Linux draft
+on:
+  push:
+    branches: [codex/vernier-linux-packaging]
+    paths: [.github/workflows/stage-r2-assets.yml]
+permissions: {}
+jobs:
+  stage:
+    # One transition only. No checkout, third-party code, replacement, tag or publication.
+    if: github.repository == 'Apageoflove/vernier' && github.event.before == '7447d8601b68bcd5ff640388f1456a15c64c9609'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Transfer four fixed digests into the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          repo=/repos/Apageoflove/vernier
+          draft=$repo/releases/495440403
+          gh api "$draft" > draft.json
+          jq -e '.draft and .prerelease and .tag_name == "v0.1.1-r2-linux" and .target_commitish == "799535e922a6aff70b99d2f44f337b2e577a6ea7"' draft.json
+          gh api "$repo/actions/artifacts/17721963593/zip" > packages.zip
+          echo '9f432c73a111139748218c1df91e0604f5f4059002f794b6822cbe3b16e35909  packages.zip' | sha256sum -c -
+          files=(VERNIER-Linux-amd64.deb VERNIER-Linux-x64.AppImage VERNIER-Linux-x64.tar.gz SHA256SUMS)
+          unzip -q packages.zip "${files[@]}"
+          echo '3b852b31223b00b9f280b7cc5ce1088661b4d1634f55d21a44d2697de9164d06  SHA256SUMS' | sha256sum -c -
+          sha256sum --strict -c SHA256SUMS
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            if jq -e --arg name "$file" '.assets[] | select(.name == $name)' draft.json >/dev/null; then
+              jq -e --arg name "$file" --arg digest "$digest" '.assets[] | select(.name == $name) | .digest == $digest and .state == "uploaded"' draft.json
+              continue
+            fi
+            gh api "$draft" --jq .draft | grep -x true
+            curl --silent --show-error --fail --connect-timeout 10 --speed-time 20 --speed-limit 1024 --max-time 90 \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" "https://uploads.github.com$draft/assets?name=$file" > uploaded.json
+            jq -e --arg digest "$digest" '.state == "uploaded" and .digest == $digest' uploaded.json
+            echo "Verified $file"
+          done
