@@ -9,7 +9,7 @@ import { childEnv, forcedCacheEnv, isSecretEnvKey, minimalChildEnv } from '../..
 import { decide } from '../../src/chat/permissions.ts';
 import { defaultCommandAllowlist } from '../../src/chat/store.ts';
 import { SYSTEM_DRIVE_ROOT, describeWriteRoots, harnessRoot, insideWriteRoots, scratchRoot, writeDataRoot, writeRootRefusal, writeRoots } from '../../src/security/write-roots.ts';
-import { isInsidePath } from '../../src/platform.ts';
+import { isInsidePath, isWindows } from '../../src/platform.ts';
 import { tmpRoot } from '../helpers/platform.ts';
 
 const worker = fileURLToPath(new URL('../../src/chat/user-hooks-worker.ts', import.meta.url));
@@ -17,6 +17,16 @@ mkdirTmp();
 function mkdirTmp() { /* tmpRoot is created by the helper on import */ }
 
 test('the system drive is never a write root, with or without a project', () => {
+  if (!isWindows) {
+    for (const target of ['/', '/etc/hosts', '/usr/local/a', '/proc/self', '/var/log/x', '/opt/bin/x']) {
+      assert.ok(writeRootRefusal(target, '/'), target);
+      assert.equal(insideWriteRoots(target, '/'), false, target);
+    }
+    assert.equal(writeRootRefusal('src/index.ts', '/home/user/project'), null);
+    assert.equal(insideWriteRoots('/home/user/project/x', '/home/user/project'), true);
+    assert.ok(writeRootRefusal('/home/other/x', '/home/user/project'));
+    return;
+  }
   for (const project of [undefined, tmpRoot, 'F:\\harness\\some-project']) {
     assert.equal(writeRoots(project).some((root) => root.toUpperCase().startsWith('C:')), false, String(project));
     for (const target of ['C:\\', 'C:\\Windows\\System32\\drivers\\etc\\hosts', 'C:/Users/x/a.txt', 'c:\\temp\\x']) {
@@ -42,7 +52,7 @@ test('writes inside the data root, its tmp and the project are allowed', () => {
 test('writes outside every root are refused, including other drives and UNC paths', () => {
   const project = mkdtempSync(join(tmpRoot, 'write-roots-outside-'));
   after(() => rmSync(project, { recursive: true, force: true }));
-  for (const target of ['E:\\agent\\x.txt', 'D:\\data\\x', '\\\\server\\share\\x', '/etc/passwd']) {
+  for (const target of isWindows ? ['E:\\agent\\x.txt', 'D:\\data\\x', '\\\\server\\share\\x', '/etc/passwd'] : ['/etc/passwd', '/usr/bin/x', '/mnt/other/x']) {
     assert.ok(writeRootRefusal(target, project), `${target} must be refused`);
     assert.equal(insideWriteRoots(target, project), false);
   }
@@ -73,6 +83,13 @@ test('the allowlist ignores the live environment, so a rewritten HOME cannot mov
 });
 
 test('doctor lines name every writable root and the read-only system drive', () => {
+  if (!isWindows) {
+    const linux = describeWriteRoots('/home/user/project');
+    assert.ok(linux.includes('可写 /home/user/project'));
+    assert.ok(linux.includes('只读 /etc'));
+    assert.ok(!linux.includes('只读 /'));
+    return;
+  }
   const lines = describeWriteRoots('F:\\harness\\proj');
   assert.ok(lines.some((line) => line.startsWith('可写 ') && line.includes('proj')));
   assert.ok(lines.some((line) => line.startsWith('只读 C:')));
@@ -134,19 +151,19 @@ test('every permission mode refuses a write to the system drive, with or without
   for (const mode of ['ask', 'auto-edit', 'full', 'all'] as const) {
     for (const extra of [{}, { protectedRoots: [] }, { protectedRoots: ['E:\\'] }]) {
       for (const tool of ['write', 'edit']) {
-        for (const path of ['C:/Users/x/a.txt', 'C:\\Windows\\win.ini', 'c:/temp/x']) {
+        for (const path of isWindows ? ['C:/Users/x/a.txt', 'C:\\Windows\\win.ini', 'c:/temp/x'] : ['/etc/hosts', '/usr/bin/x', '/proc/self/status']) {
           const decision = decide({ tool, args: { path }, mode, project, ...extra });
           assert.equal(decision.decision, 'deny', `${tool} ${path} ${mode} ${JSON.stringify(extra)}`);
-          assert.match(decision.reason, /系统盘/);
+          assert.match(decision.reason, isWindows ? /系统盘/ : /受保护/);
         }
       }
     }
   }
   // Reading the same paths is untouched by this rule.
-  assert.equal(decide({ tool: 'read', args: { path: 'C:/Users/x/a.txt' }, mode: 'full', project }).decision, 'allow');
+  assert.equal(decide({ tool: 'read', args: { path: isWindows ? 'C:/Users/x/a.txt' : '/etc/hosts' }, mode: 'full', project }).decision, 'allow');
 });
 
-test('a shell command may not write to the system drive in any mode', () => {
+test('a shell command may not write to the Windows system drive in any mode', { skip: !isWindows }, () => {
   const project = mkdtempSync(join(tmpRoot, 'write-roots-shell-'));
   after(() => rmSync(project, { recursive: true, force: true }));
   const commands = [
