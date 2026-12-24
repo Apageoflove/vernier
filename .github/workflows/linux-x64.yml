@@ -1,0 +1,85 @@
+name: Linux x64 desktop preview
+on:
+  push:
+    branches: [codex/vernier-linux-packaging]
+permissions:
+  contents: read
+env:
+  SOURCE_REV: f846515ae113413d7f6414194a3f2478471d73cf
+  HARNESS_TRUTINA_OFFLINE: '1'
+  HARNESS_MAGPIE_URL: 'http://127.0.0.1:1'
+  npm_config_fetch_retries: '2'
+  npm_config_fetch_timeout: '20000'
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - name: Confirm source and install locked dependencies
+        run: |
+          git diff --exit-code "$SOURCE_REV" HEAD -- . ':(exclude).github/'
+          mkdir -p ../pi-agent/npm-global
+          cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
+          npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
+          sed -i 's|https://registry.npmmirror.com/|https://registry.npmjs.org/|g' desktop/package-lock.json
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          git restore -- desktop/package-lock.json
+      - name: Linux permissions and R2 regression
+        run: |
+          export HARNESS_DATA_ROOT="$RUNNER_TEMP/test-data"
+          mkdir -p "$HARNESS_DATA_ROOT"
+          node --test tests/chat/permissions-linux.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
+      - name: Prepare disposable Ubuntu display and packaging utilities
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -y --no-install-recommends install xvfb xauth imagemagick squashfs-tools libgtk-3-0 libasound2 libnss3 libgbm1
+      - name: Build desktop packages
+        run: bash .github/linux-x64/build.sh
+      - name: Test generated packages in a virtual display
+        run: bash .github/linux-x64/check.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vernier-linux-x64
+          path: ${{ runner.temp }}/packages/
+          compression-level: 0
+          retention-days: 5
+          if-no-files-found: error
+  regression:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - name: Prepare isolated dependencies
+        run: |
+          mkdir -p ../pi-agent/npm-global
+          cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
+          npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
+          for dir in desktop presentation; do
+            sed -i 's|https://registry.npmmirror.com/|https://registry.npmjs.org/|g' "$dir/package-lock.json"
+            npm ci --prefix "$dir" --ignore-scripts --no-audit --no-fund
+            git restore -- "$dir/package-lock.json"
+          done
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund --ignore-scripts playwright@1.58.0
+          "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install chromium --only-shell
+      - name: Run offline regression inventory
+        run: |
+          export HARNESS_DATA_ROOT="$RUNNER_TEMP/data" HARNESS_PYTHON=python3
+          export TRUTINA_UI_MODULES="$PWD/presentation/node_modules" HARNESS_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tools"
+          export HARNESS_LOCAL_UI_CHROMIUM=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          export TMPDIR="$HARNESS_DATA_ROOT/tmp" NODE_PATH="$PWD/desktop/node_modules"
+          mkdir -p "$TMPDIR"
+          git ls-files -z 'tests/*.test.*' 'scripts/*.test.*' 'desktop/test/*.test.*' | xargs -0 node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-concurrency=3 --test-timeout=60000
