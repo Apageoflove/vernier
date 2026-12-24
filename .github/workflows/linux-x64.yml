@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_REV: afe18f9f20aaade9548aeb0bd6e7ae24c9deec02
+  SOURCE_REV: 799535e922a6aff70b99d2f44f337b2e577a6ea7
   HARNESS_TRUTINA_OFFLINE: '1'
   HARNESS_MAGPIE_URL: 'http://127.0.0.1:1'
   npm_config_fetch_retries: '2'
@@ -76,13 +76,17 @@ jobs:
           mkdir -p ../pi-agent/npm-global
           cp .github/linux-x64/pi/package*.json ../pi-agent/npm-global/
           npm ci --prefix ../pi-agent/npm-global --ignore-scripts --install-strategy=nested --no-audit --no-fund
+      - name: Install desktop and UI dependencies
+        run: |
           for dir in desktop presentation; do
             sed -i 's|https://registry.npmmirror.com/|https://registry.npmjs.org/|g' "$dir/package-lock.json"
-            npm ci --prefix "$dir" --ignore-scripts --no-audit --no-fund
+            timeout 90 npm ci --fetch-retries=1 --prefix "$dir" --ignore-scripts --no-audit --no-fund
             git restore -- "$dir/package-lock.json"
           done
-          echo "Installing test browser"
-          npm install --prefix "$RUNNER_TEMP/tools" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts playwright@1.58.0
+      - name: Install headless test browser
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          timeout 60 npm install --prefix "$RUNNER_TEMP/tools" --registry=https://registry.npmjs.org --no-audit --no-fund --ignore-scripts playwright@1.58.0
           timeout 100 "$RUNNER_TEMP/tools/node_modules/.bin/playwright" install chromium --only-shell
       - name: Run offline regression inventory
         run: |
