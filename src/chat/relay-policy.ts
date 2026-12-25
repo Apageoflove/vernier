@@ -1,8 +1,9 @@
 /** Host-owned fallback preference. A candidate is never a budget reservation or a transfer permit. */
+import { directId, directService } from './direct-route.ts';
 import type { ModelCatalog, Turn } from './types.ts';
 
 export type RelayTarget = {
-  id: string; served?: string; trusted: boolean; api: string;
+  id: string; served?: string; revision?:string; direct?:boolean; trusted: boolean; api: string;
   context?: number; output?: number; tools?: boolean; image?: boolean;
   price: { prompt: number; completion: number } | null;
 };
@@ -12,13 +13,17 @@ type Task = {
 type Decision = { action: 'offer' | 'confirm'; id: string } | { action: 'hold'; id?: never; reason: string };
 const identifier = /^[a-z0-9][\w.-]{0,79}\/[a-z0-9][\w.:-]{0,118}$/iu;
 
+export function serviceIdentifier(value:unknown):value is string {
+  return typeof value==='string'&&identifier.test(value);
+}
+
 /** Accept exact IDs from the personal launcher, rejecting implicit permits and partial configurations. */
 export function relayOrder(text?: string): readonly string[] {
   if (text === undefined) return [];
   const value = text.length <= 4096 ? JSON.parse(text) : null;
   if (value?.version !== 1 || Object.keys(value).length !== 2 || !Array.isArray(value.order)
     || value.order.length < 2 || value.order.length > 12 || new Set(value.order).size !== value.order.length
-    || value.order.some((id: unknown) => typeof id !== 'string' || !identifier.test(id))) {
+    || value.order.some((id: unknown) => typeof id !== 'string' || (!identifier.test(id)&&!directId(id)))) {
     throw new Error('备用模型顺序无效，请核对本机路由文件');
   }
   return Object.freeze(value.order);
@@ -39,7 +44,8 @@ export function relayDecision(order: readonly string[], task: Task, resolve: (id
     const target = resolve(id);
     if (!target || target.id !== id) { missing.add('实时目录'); continue; }
     const gaps: string[] = [];
-    if (!target.served || !identifier.test(target.served)) gaps.push('服务身份');
+    const service=directId(id)?target.direct===true&&directService(target.served):serviceIdentifier(target.served);
+    if (!service) gaps.push('服务身份');
     if (target.trusted !== true) gaps.push('数据范围');
     if (!target.price || ![target.price.prompt,target.price.completion].every(n => Number.isFinite(n) && n >= 0)) gaps.push('费用');
     if (task.api !== target.api || !task.api) gaps.push('协议');

@@ -13,7 +13,7 @@ export type RequestGrant = Amounts & {
 };
 type Charge = { model:string; tokens:number; microUSD:number };
 type Reservation = Charge & {
-  scope:string; stage:'main'|'child'|'review'; maxRequests?:number; relay?:boolean;
+  scope:string; stage:'main'|'child'|'review'; maxRequests?:number; relay?:boolean; confirmedOnly?:boolean;
 };
 const units = ['requests','tokens','microUSD'] as const;
 
@@ -53,6 +53,7 @@ export function createRequestLedger(db:DatabaseSync, approval:RequestGrant, now:
       grant_id TEXT NOT NULL, request_id TEXT PRIMARY KEY, stage TEXT NOT NULL, model TEXT NOT NULL,
       tokens INTEGER NOT NULL, microUSD INTEGER NOT NULL, reserved_at INTEGER NOT NULL,
       receipt TEXT, settled_tokens INTEGER, settled_microUSD INTEGER);
+    CREATE UNIQUE INDEX IF NOT EXISTS request_denials ON request_charges(receipt) WHERE receipt LIKE 'declined:%';
     CREATE INDEX IF NOT EXISTS requests_per_grant ON request_charges(grant_id);`);
   db.prepare('INSERT OR IGNORE INTO request_limits(id,fingerprint) VALUES (?,?)').run(id,fingerprint);
   const state = db.prepare('SELECT fingerprint,frozen FROM request_limits WHERE id=?');
@@ -119,7 +120,8 @@ export function createRequestLedger(db:DatabaseSync, approval:RequestGrant, now:
     if (!integer(time) || time >= until) throw new Error('授权已过期');
     if (request.scope !== scope || !models.includes(request.model) || !['main','child','review'].includes(request.stage)
       || !integer(request.microUSD) || !integer(request.tokens,1)) throw new Error('请求缺少有效授权、用量或计价');
-    if (request.relay && held.requests) throw new Error('仍有请求未核账，不能接力');
+    if ((request.relay&&held.requests)||((request.relay||request.confirmedOnly)&&accounting().uncertain.requests))
+      throw new Error('仍有请求未核账，不能接力');
     if (meter) return time;
     if (request.maxRequests !== undefined) {
       if (!integer(request.maxRequests) || request.maxRequests > grant.requests) throw new Error('模型请求上限无效');
@@ -178,5 +180,16 @@ export function createRequestLedger(db:DatabaseSync, approval:RequestGrant, now:
       return 'settled';
     });
   }
-  return { available,reserve,settle,balance,accounting,recover };
+  /** A host-verified pre-inference rejection still consumes one request. No retroactive credits. */
+  function decline(key:string,model:string,proof:string) {
+    if(typeof proof!=='string'||!proof.trim()||proof.length>256)throw Error('缺少拒绝回执');
+    const receipt='declined:'+createHash('sha256').update(proof).digest('hex');
+    exclusive(db,()=>{
+      if(verify())throw Error('授权已冻结');
+      const result=db.prepare(`UPDATE request_charges SET receipt=?,settled_tokens=0,settled_microUSD=0
+        WHERE grant_id=? AND request_id=? AND model=? AND receipt IS NULL`).run(receipt,id,key,model);
+      if(!result.changes)throw Error('拒绝回执与预占不匹配');
+    });
+  }
+  return { available,reserve,settle,decline,balance,accounting,recover };
 }

@@ -356,7 +356,7 @@ export type ModelInfo = {
   /** False when contextWindow is a conservative estimate because no source reported it. */
   contextWindowKnown?: boolean;
   maxOutputTokens: number;
-  pricing: { prompt: number; completion: number } | null;
+  pricing: { prompt: number; completion: number; cacheRead?: number; cacheWrite?: number; reasoning?: number } | null;
 };
 
 export const REASONING_OFF_MODES = ['off', 'none', 'disabled', 'omit', 'unsupported'] as const;
@@ -714,6 +714,8 @@ export interface ChatStore {
 }
 
 export interface ModelCatalog {
+  /** In-process connection identity, never a permission or a provider secret. */
+  directKey?(id:string): import('./direct-route.ts').DirectKey|undefined;
   /** Host policy is read-only. Cached picker rows do not attest current service or spending terms. */
   readonly relayOrder?: readonly string[];
   relayTarget?(id: string): import('./relay-policy.ts').RelayTarget | undefined;

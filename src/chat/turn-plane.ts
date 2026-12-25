@@ -1,3 +1,5 @@
+import { eligibleSource, wireIdentity } from './direct-route.ts';
+import { highestRate } from './adaptive-cost.ts';
 import { adviseExpert, assessWork, selectPrimary, type Evidence, type ExpertAdvice, type PrimaryPick, type Work } from './route-planes.ts';
 import type { ModelCatalog, ModelInfo, ThinkingLevel } from './types.ts';
 import type { ExpertRouteProfile } from './expert-route.ts';
@@ -12,26 +14,33 @@ export type TurnPolicy={
 };
 type Account=Pick<ReturnType<typeof requestDispatch>,'mainAvailable'|'childAvailable'|'childBudget'>;
 
-function authorized(catalog:ModelCatalog,account:Account,scope:string,info:ModelInfo,child:boolean) {
+export function authorized(catalog:ModelCatalog,account:Account,scope:string,info:ModelInfo,child:boolean) {
+  if(!eligibleSource(info,child?'child':'main'))return false;
   const live=catalog.relayTarget?.(info.id);
   if(!live?.trusted||live.id!==info.id||!live.served||!live.tools||live.api!==info.api||
       live.context!==info.contextWindow||live.output!==info.maxOutputTokens||
       (info.vision&&!live.image)||!live.price||!info.pricing||
       info.pricing.prompt!==live.price.prompt||info.pricing.completion!==live.price.completion)return false;
-  const identity={provider:'magpie',id:info.id,contextWindow:info.contextWindow,maxTokens:info.maxOutputTokens};
-  const rate=Math.ceil(Math.max(live.price.prompt,live.price.completion)*1e9);
+  const identity={...wireIdentity(info),contextWindow:info.contextWindow,maxTokens:info.maxOutputTokens};
+  const rate=Math.ceil(Math.max(highestRate(live.price),highestRate(info.pricing))*1e9);
   return child?account.childAvailable(scope,identity,live.served,rate):account.mainAvailable(scope,identity,live.served,rate);
 }
 
 /** A main debit is checked separately from the protected remainder for children.
  * The observer receives ids and costs only. Its return value cannot authorize a dispatch. */
 export function planTurn(input:{policy:TurnPolicy;catalog:ModelCatalog;account:Account;scope:string;
-    text:string;context:number;verification?:Evidence;preferred:ThinkingLevel;limit:number;pin?:string|null;
+    text:string;context:number;verification?:Evidence;preferred:ThinkingLevel;limit:number;pin?:string|null;attestWindow?:boolean;
     roles:()=>readonly ExpertRouteProfile[];overrides:Record<string,string|null|undefined>;mainOnly:boolean}) {
   const {policy,catalog,account,scope,text,preferred,limit,context}=input;
   const task={text,contextTokens:context,...(input.verification?{verification:input.verification}:{})};
   const work=assessWork(task);
-  const models=catalog.list().filter(m=>policy.order.includes(m.id));
+  const models=catalog.list().filter(m=>policy.order.includes(m.id)).map(m=>{
+    // Legacy picker rows omit provenance. Only a matching fresh wire limit can fill that gap.
+    if(!input.attestWindow)return m;
+    const target=catalog.relayTarget?.(m.id);
+    return m.contextWindowKnown===undefined&&target?.trusted&&target.context===m.contextWindow?
+      {...m,contextWindowKnown:true}:m;
+  });
   const primary=selectPrimary({work,models,preferred,limit,context,order:policy.order,pin:input.pin,
     budget:Number.MAX_SAFE_INTEGER,eligible:m=>authorized(catalog,account,scope,m,false)});
   const advisor=!input.mainOnly&&primary&&work.expert?adviseExpert({task,main:primary.id,

@@ -1,3 +1,4 @@
+import { eligibleSource } from './direct-route.ts';
 import {sensitiveWork} from './native-methods.ts';
 import { describeModelReasoning } from './model-reasoning.ts';
 import { THINKING_LEVELS, type ModelInfo, type ThinkingLevel, type Turn } from './types.ts';
@@ -77,7 +78,7 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
   const last=work.role?attempts.at(-1):prior.at(-1);
   const pool:Picked[]=[];
   for(const m of models){
-    if(m.source!=='magpie'||!m.toolCall||work.vision&&!m.vision||work.video&&!m.video||
+    if(!eligibleSource(m,work.role?'child':'main')||!m.toolCall||work.vision&&!m.vision||work.video&&!m.video||
        m.contextWindow<work.context+2048||m.maxOutputTokens<512||models.filter(v=>v.id===m.id).length!==1)continue;
     let thinking:ThinkingLevel;
     try{thinking=effortFor(m,depth);}catch{continue;}

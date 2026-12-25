@@ -6,7 +6,7 @@ import type { Live, Run } from '../../src/chat/engine.ts';
 import type { ModelCatalog, ChatSettings } from '../../src/chat/types.ts';
 
 /** A quota error on every request catches accidental cycles and provider-error forwarding. */
-async function scenario(access: 'edit'|'read', permit = false, images = false, failure = 'quota exceeded', identity = true) {
+async function scenario(access: 'edit'|'read', permit = false, images = false, failure = 'quota exceeded', identity = true, health?:Parameters<typeof createRetry>[0]['health']) {
   const order = ['route/a','route/b','route/c'];
   const log: string[] = [], notices: string[] = [], reserved: string[] = [];
   const run = { access, manualProject:true, controller:new AbortController(), usage:{ contextTokens:250 },
@@ -33,7 +33,7 @@ async function scenario(access: 'edit'|'read', permit = false, images = false, f
     listProviders: unexpected, saveProvider: unexpected, deleteProvider: unexpected, testProvider: unexpected,
     start: unexpected, stop: unexpected,
   };
-  const retry = createRetry({ catalog, settings:()=>({engine:{fallbackAfter:1,fallbackModelId:'other/unsafe'}} as ChatSettings),
+  const retry = createRetry({ catalog, health, settings:()=>({engine:{fallbackAfter:1,fallbackModelId:'other/unsafe'}} as ChatSettings),
     retryBaseMs:1, retryMaxWaitMs:0, reserveRelay:(_run,id) => { reserved.push(id); return permit; },
     switchToFallback:async (_run,active,id) => { active.model = { ...active.model,id }; return true; } });
   await retry(run,live,'work');
@@ -61,4 +61,19 @@ test('no budget, service ambiguity or authentication failure cannot trigger an u
   assert.deepEqual(unknown.log,['route/a']);
   assert.match(unknown.notices.join(''),/服务身份/);
   assert.deepEqual((await scenario('read',true,false,'401')).log,['route/a']);
+});
+
+test('quota relay skips only known unavailable successors and pauses when billing or credentials are unresolved',async()=>{
+  const inspect=(_run:Run,id:string)=>({confirmed:true,state:id==='route/b'?'held' as const:'ready' as const,waitMs:0});
+  const recovered=await scenario('read',true,false,'HTTP 402',true,inspect);
+  assert.deepEqual(recovered.log,['route/a','route/c']);
+  assert.deepEqual(recovered.reserved,['route/c']);
+  for(const state of [{confirmed:false},{state:'unbound' as const},{cause:'auth'},{locked:true}]){
+    const r=await scenario('read',true,false,'429 insufficient_quota',true,(run,id)=>({...inspect(run,id),...state}));
+    assert.deepEqual(r.log,['route/a']);
+    assert.deepEqual(r.reserved,[]);
+  }
+  const unsafe=await scenario('edit',true,false,'HTTP 402',true,inspect);
+  assert.deepEqual(unsafe.log,['route/a']);
+  assert.deepEqual(unsafe.reserved,[]);
 });

@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpRoot} from '../helpers/platform.ts';
+import {capacity} from '../../src/chat/adaptive-capacity.ts';
+const config={slots:3,mainSlots:1,perUser:2,perProject:1,waitMs:1000,perMinute:{requests:5,tokens:500,microUSD:500}};
+const job={stage:'child' as const,user:'a',project:'p',tokens:100,microUSD:100};
+test('two SQLite clients share reservations, rate caps and main headroom, abandoned requests stay isolated',()=>{
+  let t=100;const file=join(mkdtempSync(join(tmpRoot,'router-')),'jobs.db');
+  const d=new DatabaseSync(file),e=new DatabaseSync(file);
+  const a=capacity(d,'org',config,()=>t),b=capacity(e,'org',config,()=>t);
+  assert.throws(()=>capacity(e,'org',{...config,slots:9}));
+  const start=(project:string,user:string,stage:'child'|'main'='child')=>b.enqueue({...job,project,user,stage}).ticket;
+  const first=start('p','a');assert.ok(a.poll(first));assert.equal(a.poll(first),false);
+  const blocked=start('p','b');assert.equal(a.poll(blocked),false);
+  const second=start('q','a');assert.ok(b.poll(second));
+  const third=start('r','b');assert.equal(a.poll(third),false);
+  const fourth=start('s','b','main');assert.ok(a.poll(fourth));
+  t+=1100;assert.equal(b.poll(third),false);
+  const next=start('t','c');assert.equal(a.poll(next),false);
+  assert.ok(b.release(first));assert.equal(b.release(first),false);assert.ok(b.poll(next));
+  b.release(second);b.release(next);
+  const fifth=start('u','b');assert.ok(a.poll(fifth));b.release(fifth);
+  const over=start('v','c');assert.equal(a.poll(over),false);
+  t+=60001;assert.ok(a.poll(start('v','c')));d.close();e.close();
+});
+test('a busy writer cannot authorize a call or lose a waiter, then capacity recovers',async()=>{
+  const file=join(mkdtempSync(join(tmpRoot,'route-busy-')),'busy.db');
+  const a=new DatabaseSync(file),b=new DatabaseSync(file);
+  a.exec('PRAGMA journal_mode=WAL');b.exec('PRAGMA busy_timeout=0');
+  const one=capacity(a,'o',config),two=capacity(b,'o',config);
+  const initial=two.enqueue(job);
+  a.exec('BEGIN IMMEDIATE');
+  assert.equal(two.poll(initial.ticket),false);
+  const queued=two.acquire({...job,project:'q'});
+  await new Promise(r=>setTimeout(r,40));
+  a.exec('ROLLBACK');
+  assert.ok(one.poll(initial.ticket));one.release(initial.ticket);
+  const release=await queued;release();
+  assert.equal(b.prepare('SELECT count(*) n FROM route_jobs_v1').get()!.n,2);
+  a.close();b.close();
+});
+test('timeout and cancellation never start a queued call or lift user limits',async()=>{
+  const d=new DatabaseSync(':memory:');const a=capacity(d,'one',{...config,waitMs:50,perUser:1});
+  const release=await a.acquire(job);
+  await assert.rejects(a.acquire({...job,project:'q'}),/未派发/);
+  const c=new AbortController();const queued=a.acquire(job,c.signal);c.abort();await assert.rejects(queued);
+  assert.equal(d.prepare('SELECT count(*) n FROM route_jobs_v1 WHERE started IS NOT NULL').get()!.n,1);
+  assert.throws(()=>a.enqueue({...job,microUSD:501}));release();d.close();
+});
+test('aged work wins a shared slot over new primary, cancellation removes head of line',()=>{
+  let t=100;const d=new DatabaseSync(':memory:');const a=capacity(d,'one',config,()=>t);
+  const old=a.enqueue(job);t+=550;const fresh=a.enqueue({...job,stage:'main'});
+  assert.equal(a.poll(fresh.ticket),false);assert.ok(a.poll(old.ticket));a.release(old.ticket);
+  assert.ok(a.poll(fresh.ticket));d.close();
+});

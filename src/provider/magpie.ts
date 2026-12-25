@@ -94,10 +94,30 @@ const GATEWAY = "http://127.0.0.1:3425";
 const CATALOG_URL = `${GATEWAY}/v1/models`;
 const JSON_HEADERS = { accept: "application/json" };
 
+type ExpectedUsage={modelId:string;input:number;output:number;cacheRead:number;cacheWrite:number;
+  reasoningTokens?:number;tokensReported?:boolean};
+
+/** Response ids join usage to a request. Gateway "served" can differ from Pi's wire alias:
+ * never promote a retrospective price match to a forward service attestation. */
+export function verifiedGatewayCost(rows:readonly unknown[],id:string,expected:ExpectedUsage) {
+  if(!id.trim()||id.length>200||!expected.modelId.trim()||expected.tokensReported!==true)return null;
+  const hits=rows.filter(row=>isObject(row)&&row.response_id===id);
+  const row=hits[0];
+  if(hits.length!==1||!isObject(row)||row.agent!=='pi'||row.req!==expected.modelId||
+    typeof row.served!=='string'||!row.served.trim()||row.status!==200||row.upstream_status!==200||
+    row.priced!==true||typeof row.cost!=='number'||!Number.isFinite(row.cost)||row.cost<0)return null;
+  const counters=[expected.input,expected.output,expected.cacheRead,expected.cacheWrite];
+  if(!counters.every(n=>Number.isSafeInteger(n)&&n>=0)||row.in!==expected.input||row.out!==expected.output||
+    row.cache_read!==expected.cacheRead||row.cache_write!==expected.cacheWrite||
+    (expected.reasoningTokens!==undefined&&(!Number.isSafeInteger(expected.reasoningTokens)||
+      expected.reasoningTokens<0||row.reasoning!==expected.reasoningTokens)))return null;
+  return row.cost;
+}
+
 /** Get exact billed cost only when the gateway has a priced row for every response. */
 export async function gatewayCost(
   ids: readonly string[],
-  options: { fetcher?: typeof fetch; signal?: AbortSignal } = {},
+  options: { fetcher?: typeof fetch; signal?: AbortSignal; expected?: ExpectedUsage } = {},
 ): Promise<number | null> {
   const wanted = new Set(ids);
   if (wanted.size === 0 || wanted.size > 32 || [...wanted].some((id) => id.length > 200)) return null;
@@ -110,6 +130,7 @@ export async function gatewayCost(
     if (text.length > 1_000_000) return null;
     const payload: unknown = JSON.parse(text);
     if (!isObject(payload) || !Array.isArray(payload.rows)) return null;
+    if(options.expected)return ids.length===1?verifiedGatewayCost(payload.rows,ids[0],options.expected):null;
     const costs = new Map<string, number>();
     for (const row of payload.rows) {
       if (!isObject(row) || typeof row.response_id !== 'string' || !wanted.has(row.response_id) ||

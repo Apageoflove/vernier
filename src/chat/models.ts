@@ -13,12 +13,20 @@ import { installProviderHistory } from '../pi/provider-history.ts';
 import { checkProvider, fetchProviderModels, mergeModelList, type CheckResult, type ClassifiedError, type ResolvedModel } from "./provider-check.ts";
 import { getProviderTemplate, PROVIDER_TEMPLATES } from "./provider-templates.ts";
 import { normalizeBaseUrl } from "./provider-url.ts";
-import { relayOrder, type RelayTarget } from './relay-policy.ts';
+import { directId, endpointDigest, wireIdentity } from './direct-route.ts';
+import { relayOrder, serviceIdentifier, type RelayTarget } from './relay-policy.ts';
 import { diagnoseProvider, type DiagnoseResult } from "./provider-diagnose.ts";
 import { DEFAULT_PROXY, fetchViaProxy, isLoopbackHost, maskProxyUrl, proxyForTarget, systemProxy, systemProxyView, validateProxySetting, type ProxySetting, type SystemProxy } from "./proxy.ts";
 import type { CustomProvider, EventBus, ModelCatalog, ModelInfo, ProviderTemplateId } from "./types.ts";
 
+type ServiceKey={gateway:string;id:string;digest:string};
+export type ServiceAttestation=ServiceKey&{served:string;revision:string;issued:number;until:number};
+
 export type CreateModelCatalogOptions = {
+  /** Ignore gateway discovery and its cache in a direct-only installation. */
+  directOnly?:boolean;
+  /** Independent host lookup only. If configured, revocation also overrides a previously named row. */
+  attestation?:(key:Readonly<ServiceKey>)=>ServiceAttestation|undefined;
   /** Trusted host boundary for catalog probes and every registered provider. */
   gate?: ReturnType<typeof import('./host-boundary.ts').endpointGate>;
   /** Non-secret policy supplied by the desktop bootstrap, never a project file. */
@@ -34,17 +42,18 @@ export type CreateModelCatalogOptions = {
 
 /** The contract plus diagnostics the HTTP layer may show. */
 export type ChatModelCatalog = ModelCatalog & {
+  prepareDirect(ids:readonly string[]):Promise<void>;
   /** Last Magpie refresh error (already free of secrets), or null after a good refresh. */
   lastError(): string | null;
   /** Gateway origin and refresh timestamps (ISO) for the health check; never triggers a request. */
-  magpieStatus(): { gateway: string; lastAttemptAt: string | null; lastSuccessAt: string | null; lastError: string | null };
+  magpieStatus(): { directOnly?:boolean; gateway: string; lastAttemptAt: string | null; lastSuccessAt: string | null; lastError: string | null };
   /** Provider drafts and proxy settings for the settings page; see ProviderTools. */
   tools: ProviderTools;
 };
 
 /** Settings-page operations on unsaved provider drafts plus the outbound proxy setting. */
 export type ProviderTools = {
-  /** Test a draft (masked keys resolve to the saved provider with the same id and origin). Never writes providers.json. */
+  /** Test a draft (masked keys resolve to the saved provider with the same id, API and base URL). Never writes providers.json. */
   check(draft: unknown, modelId?: string): Promise<CheckResult>;
   /** Saved selection resolved with provenance; with fetch, merged with a fresh /models list. */
   models(draft: unknown, fetch: boolean): Promise<{ models: ResolvedModel[]; fetched: number; error: ClassifiedError | null; url: string }>;
@@ -174,7 +183,14 @@ function parsePricing(value: unknown): ModelInfo["pricing"] {
   if (!isObject(value)) return null;
   const prompt = price(value.prompt);
   const completion = price(value.completion);
-  return prompt === null || completion === null ? null : { prompt, completion };
+  if (prompt === null || completion === null) return null;
+  const rates: NonNullable<ModelInfo["pricing"]> = { prompt, completion };
+  for (const [field, key] of [['input_cache_read','cacheRead'], ['input_cache_write','cacheWrite'],
+    ['internal_reasoning','reasoning']] as const) {
+    const amount = price(value[field]);
+    if (amount !== null) rates[key] = amount;
+  }
+  return rates;
 }
 
 function price(value: unknown): number | null {
@@ -385,7 +401,7 @@ function literalConfigValue(value: string): string {
 /** Create the catalog; list() works immediately from the on-disk cache, start() begins refreshing. */
 export function createModelCatalog(options: CreateModelCatalogOptions): ChatModelCatalog {
   const order = relayOrder(options.relayPolicy ?? (process.env.HARNESS_DESKTOP === '1' ? process.env.TRUTINA_RELAY_POLICY : undefined));
-  const eligibility = new Map<string, RelayTarget>();
+  const eligibility = new Map<string, RelayTarget & {digest:string}>();
   // Looked up per call so the proxy router installed on globalThis.fetch applies.
   const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
   const chatDir = join(options.runtime, "chat");
@@ -398,7 +414,12 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
   const writes = new Map<string, Promise<void>>();
 
   const cache = readCache(cachePath);
-  let magpie: ModelInfo[] = cache.magpie;
+  const directOnly=options.directOnly===true;
+  let magpie: ModelInfo[] = directOnly?[]:cache.magpie;
+  const managedProviders=new Set<string>();
+  const discoveredAt=new WeakMap<CustomProvider,number>();
+  const generations=new WeakMap<CustomProvider,string>();
+  let proxyGeneration=randomUUID();
   const discovered = new Map<string, FoundModel[]>(Object.entries(cache.discovered));
   let providers: CustomProvider[] = readProviders(providersPath);
   let proxySetting: ProxySetting = readProxy(providersPath);
@@ -430,7 +451,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
   }
 
   function cacheText(): string {
-    return JSON.stringify({ version: 1, magpie, discovered: Object.fromEntries(discovered) });
+    return JSON.stringify({ version: 1, magpie:directOnly?cache.magpie:magpie, discovered: Object.fromEntries(discovered) });
   }
 
   async function persistCache(): Promise<void> {
@@ -461,10 +482,17 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
 
   async function discover(provider: CustomProvider): Promise<FoundModel[]> {
     const request = discoveryRequest(provider);
-    return parseModelIds(await fetchJson(request.url, request.headers));
+    // Keep the last fresh snapshot during refresh, invalidate immediately on failure.
+    let items:FoundModel[];
+    try{items=parseModelIds(await fetchJson(request.url,request.headers));}
+    catch(error){discoveredAt.delete(provider);throw error;}
+    if(shutdown.signal.aborted||!providers.includes(provider))throw Error('供应商配置已变化');
+    discoveredAt.set(provider,Date.now());
+    return items;
   }
 
   async function refreshMagpie(): Promise<void> {
+    if(directOnly)return;
     lastAttemptAt = new Date().toISOString();
     eligibility.clear();
     try {
@@ -481,6 +509,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
           if (rows.length !== 1 || !model || !isObject(row)) continue;
           const input = isObject(row.modalities) ? stringList(row.modalities.input) : null;
           eligibility.set(id, {
+            digest:createHash('sha256').update(JSON.stringify(row)).digest('hex'),
             id, served: typeof row.model === 'string' && row.model !== id ? row.model : undefined,
             trusted: isLoopbackHost(new URL(gateway).hostname) && order.includes(id),
             api: model.api, price: model.pricing, tools: row.tool_call === true,
@@ -498,9 +527,10 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
     }
   }
 
-  async function refreshDiscovered(rediscover: boolean): Promise<void> {
+  async function refreshDiscovered(rediscover: boolean, managedOnly=false): Promise<void> {
     await Promise.all(providers.filter((provider) => provider.enabled && provider.models.length === 0)
-      .filter((provider) => rediscover || !discovered.has(provider.id))
+      .filter(provider=>managedOnly?managedProviders.has(provider.id):
+        rediscover||!discovered.has(provider.id)||managedProviders.has(provider.id))
       .map(async (provider) => {
         try { discovered.set(provider.id, await discover(provider)); } catch { /* keep the last discovered list */ }
       }));
@@ -523,6 +553,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
 
   async function writeProviders(next: CustomProvider[], proxy: ProxySetting): Promise<void> {
     await writeAtomic(providersPath, `${JSON.stringify({ version: 1, providers: next, proxy }, null, 2)}\n`);
+    if(proxySetting!==proxy)proxyGeneration=randomUUID();
     providers = next;
     proxySetting = proxy;
   }
@@ -573,15 +604,20 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
     };
   }
 
-  /** Resolve a draft from the settings form; a masked key is replaced by the saved one for the same id and origin. */
+  // One origin may host multiple tenants. A masked value cannot authorize a new path or protocol.
+  function savedKey(existing:CustomProvider|undefined,input:Record<string,unknown>) {
+    if(!existing||existing.api!==input.api||maskKey(existing.apiKey)!==input.apiKey||
+        existing.baseUrl!==validateBaseUrl(input.baseUrl,existing.api))
+      throw new Error("API Key 是打码后的值，请重新填写完整密钥");
+    return existing.apiKey;
+  }
+
   function draft(input: unknown): CustomProvider {
     if (!isObject(input)) throw new Error("供应商配置必须是对象");
     const existing = providers.find((entry) => entry.id === input.id);
     let candidate: Record<string, unknown> = { ...input, id: typeof input.id === "string" && input.id ? input.id : "draft" };
     if (typeof input.apiKey === "string" && isMaskedKey(input.apiKey)) {
-      const sameOrigin = existing && typeof input.baseUrl === "string" && originOf(existing.baseUrl) === originOf(input.baseUrl);
-      if (!existing || !sameOrigin || maskKey(existing.apiKey) !== input.apiKey) throw new Error("API Key 是打码后的值，请重新填写完整密钥");
-      candidate = { ...candidate, apiKey: existing.apiKey };
+      candidate = { ...candidate, apiKey:savedKey(existing,input) };
     }
     return validateProvider(candidate, { draft: true });
   }
@@ -634,18 +670,58 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
 
   return {
     tools,
+    async prepareDirect(ids){
+      if(shutdown.signal.aborted)return;
+      for(const id of ids)if(directId(id))managedProviders.add(id.slice('custom:'.length,id.indexOf('/')));
+      await refreshDiscovered(true,true);
+      if(!shutdown.signal.aborted)update();
+    },
     relayOrder: order,
+    directKey(id){
+      if(shutdown.signal.aborted||!directId(id))return;
+      const rows=models.filter(m=>m.id===id);
+      const m=rows[0];
+      if(rows.length!==1||!m||m.source!=='custom'||!id.startsWith('custom:'+m.providerId+'/'))return;
+      const owners=providers.filter(p=>p.id===m.providerId&&p.enabled);
+      const owner=owners[0];
+      if(owners.length!==1||!owner||m.api!==owner.api)return;
+      const name=wireIdentity(m).id;
+      const age=Date.now()-(discoveredAt.get(owner)??0);
+      if(!owner.models.length&&(age<0||age>90000))return;
+      const entries=owner.models.length?owner.models:discovered.get(owner.id);
+      if(entries?.filter(entry=>entry.id===name).length!==1)return;
+      const url=owner.api==='anthropic-messages'?stripV1(owner.baseUrl):owner.baseUrl;
+      const local=isLoopbackHost(new URL(url).hostname);
+      // Existing manual LAN providers remain usable. Automatic transfers require TLS or loopback.
+      if(!local&&new URL(url).protocol!=='https:')return;
+      let generation=generations.get(owner);
+      if(!generation){generation=randomUUID();generations.set(owner,generation);}
+      return {id,api:m.api,endpoint:endpointDigest(url),local,generation:generation+':'+proxyGeneration};
+    },
     relayTarget(id) {
       const age = lastSuccessAt ? Date.now() - Date.parse(lastSuccessAt) : Infinity;
       if (shutdown.signal.aborted || lastError || age < 0 || age > 90_000) return;
       const target = eligibility.get(id);
-      return target && structuredClone(target);
+      if(!target)return;
+      const {digest,...copy}=structuredClone(target);
+      if(!options.attestation)return copy;
+      if(!copy.trusted)return;
+      try {
+        const proof=options.attestation(Object.freeze({gateway,id,digest}));
+        const now=Date.now();
+        if(!proof||proof.gateway!==gateway||proof.id!==id||proof.digest!==digest||
+          !serviceIdentifier(proof.served)||proof.served===id||(copy.served!==undefined&&copy.served!==proof.served)||
+          typeof proof.revision!=='string'||!/^[\w.:+-]{1,128}$/.test(proof.revision)||
+          !Number.isSafeInteger(proof.issued)||!Number.isSafeInteger(proof.until)||
+          proof.issued>now||proof.until<=now||proof.until-proof.issued>90000)return;
+        return {...copy,served:proof.served,revision:proof.revision};
+      }catch{return;}
     },
     list: () => models,
     get: (id) => models.find((model) => model.id === id) ?? null,
     refresh: () => refreshOnce(true),
     lastError: () => lastError,
-    magpieStatus: () => ({ gateway, lastAttemptAt, lastSuccessAt, lastError }),
+    magpieStatus: () => ({ ...(directOnly?{directOnly}:{}), gateway, lastAttemptAt, lastSuccessAt, lastError }),
     async waitForInitialModel(id) {
       if (initial && (id ? !models.some(model => model.id === id) : !models.length)) await initial;
     },
@@ -691,8 +767,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
         const existing = providers.find((entry) => entry.id === input?.id);
         let candidate: unknown = input;
         if (input && typeof input.apiKey === "string" && isMaskedKey(input.apiKey)) {
-          if (!existing || maskKey(existing.apiKey) !== input.apiKey) throw new Error("API Key 是打码后的值，请重新填写完整密钥");
-          candidate = { ...input, apiKey: existing.apiKey };
+          candidate = { ...input, apiKey:savedKey(existing,input) };
         }
         const normalized = validateProvider(candidate);
         const next = existing ? providers.map((entry) => entry.id === normalized.id ? normalized : entry) : [...providers, normalized];

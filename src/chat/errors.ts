@@ -4,9 +4,10 @@ export type ModelErrorKind = 'rate_limit' | 'quota' | 'overloaded' | 'network' |
 
 const rules: Array<[ModelErrorKind, RegExp]> = [
   ['context_length', /context.?(length|window)|maximum context|too many tokens|prompt is too long|tokens? exceed|context_length_exceeded|(?<![0-9])413(?![0-9])|上下文.*(超|过长)/i],
-  ['quota', /insufficient_quota|quota exceeded|exceeded your (current )?quota|out of budget|billing|insufficient (balance|credit)|余额不足|额度/i],
   ['auth', /(?<![0-9])(401|403)(?![0-9])|unauthori[sz]ed|forbidden|invalid.{0,10}api.?key|authentication|permission denied|鉴权|认证失败/i],
-  ['rate_limit', /(?<![0-9])429(?![0-9])|rate.?limit|too many requests|throttl|限流|请求过于频繁/i],
+  // These are retry hints only. A string cannot attest a billing pool or authorize a transfer.
+  ['quota', /(?:^|\bhttp\s+)402\b|status_code["':=\s]+(?:1008|2053)\b|insufficient_quota|credit_balance_exhausted|(?:organization|project|api_key)_(?:spend|usage)_limit_exceeded|quota (?:exceeded|exhausted)|exceeded your (current )?quota|out of budget|billing_hard_limit_reached|insufficient (balance|credit)|余额不足|额度(?:已)?(?:用尽|耗尽|不足)/i],
+  ['rate_limit', /status_code["':=\s]+1002\b|(?<![0-9])429(?![0-9])|rate.?limit|too many requests|throttl|限流|请求过于频繁/i],
   ['overloaded', /(?<![0-9])(529|503|502|504|500)(?![0-9])|overloaded|server_busy|at capacity|high demand|temporarily unavailable|service unavailable|internal server error|过载|繁忙/i],
   ['network', /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|fetch failed|socket hang up|network|connection (reset|closed|refused|error)|stream (disconnected|ended|was interrupted)|timed? ?out/i],
   ['invalid_request', /(?<![0-9])(400|404|422)(?![0-9])|invalid request|bad request|invalid_request_error|model not found|does not exist/i],
@@ -27,8 +28,13 @@ export const errorKindLabel: Record<ModelErrorKind, string> = {
 export function isWaitable(kind: ModelErrorKind): boolean { return kind === 'rate_limit' || kind === 'overloaded'; }
 
 /** Retry-After hint inside an error text ("retry-after: 12", "retry after 30s", "try again in 2m"), in ms. */
-export function retryAfterMs(message: string | null | undefined): number | null {
+export function retryAfterMs(message: string | null | undefined, now = Date.now()): number | null {
   const text = String(message ?? '');
+  const date = /retry-after["':=\s]+([a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)\b/i.exec(text);
+  if (date) {
+    const time = Date.parse(date[1]);
+    if (Number.isFinite(time)) return Math.max(0, time-now);
+  }
   const match = /retry[- _]?after(?:[- _]?ms)?["':=\s]+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds?|m|min|minutes?)?/i.exec(text)
     ?? /(?:try again|retry) in\s+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds?|m|min|minutes?)?/i.exec(text);
   if (!match) return null;
@@ -36,7 +42,8 @@ export function retryAfterMs(message: string | null | undefined): number | null 
   if (!Number.isFinite(value) || value < 0) return null;
   const unit = (match[2] ?? (/retry[- _]?after[- _]?ms/i.test(match[0]) ? 'ms' : 's')).toLowerCase();
   const ms = unit === 'ms' ? value : unit.startsWith('m') ? value * 60_000 : value * 1000;
-  return Math.round(ms);
+  // Below timer resolution, use the nominal backoff. A fractional hint must never buy another attempt.
+  return ms<1?0:Math.ceil(ms);
 }
 
 /** Exponential backoff: base, 2×base, 4×base … capped at `max`. */

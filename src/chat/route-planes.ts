@@ -1,4 +1,5 @@
 /** Separate single-session model selection from advisory, read-only expert assignment. */
+import { eligibleSource } from './direct-route.ts';
 import { type ModelInfo, type ThinkingLevel, THINKING_LEVELS } from './types.ts';
 import { describeModelReasoning } from './model-reasoning.ts';
 import { estimateMicros } from './supervisor-routing.ts';
@@ -50,7 +51,7 @@ export function selectPrimary(input:ModelInput):PrimaryPick|null {
     if(input.pin&&id!==input.pin)continue;
     const rows=input.models.filter(m=>m.id===id);
     const m=rows[0];
-    if(rows.length!==1||!m||m.source!=='magpie'||id.startsWith('auto/')||!m.toolCall||input.vision&&!m.vision||
+    if(rows.length!==1||!m||!eligibleSource(m,'main')||id.startsWith('auto/')||!m.toolCall||input.vision&&!m.vision||
       !m.contextWindowKnown||!valid(m.contextWindow)||m.contextWindow<input.context+input.limit||
       !valid(m.maxOutputTokens)||m.maxOutputTokens<input.limit||!m.pricing||
       ![m.pricing.prompt,m.pricing.completion].every(p=>Number.isFinite(p)&&p>=0))continue;

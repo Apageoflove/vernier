@@ -6,8 +6,12 @@ import { relayDecision } from './relay-policy.ts';
 
 export function createRetry(options: { settings: () => ChatSettings; retryBaseMs: number; retryMaxWaitMs: number;
   catalog?: ModelCatalog;
+  health?:(run:Run,id:string)=>ReturnType<import('./adaptive-health.ts').RouteHealth['peek']>&{
+    confirmed:boolean;locked?:boolean;
+  };
   /** Hosts may restrict the resume prompt to a classified reason, without exposing the provider response. */
   resumeReason?: (kind: ModelErrorKind) => string;
+  recoveryAllowed?:(run:Run)=>boolean;
   reserveRelay?: (run: Run, id: string) => boolean;
   switchToFallback: (run: Run, live: Live, id: string, kind: ModelErrorKind) => Promise<boolean> }) {
   const { retryBaseMs, retryMaxWaitMs, switchToFallback } = options;
@@ -25,8 +29,20 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
     let switched = false;
     for (;;) {
       if (run.controller.signal.aborted || run.lastStopReason !== 'error' || !run.errorMessage) return;
+      if(run.routeBinding&&((run.routeRetries??0)>=2||!options.recoveryAllowed?.(run))){
+        run.sink.upsert({kind:'notice',id:'notice:adaptive-hold',text:'已暂停自动恢复，请核对回执、授权和重试次数'});
+        return;
+      }
       const error = run.errorMessage;
-      const kind = classifyModelError(error);
+      const health=options.health?.(run,live.model.id);
+      if(health&&(!health.confirmed||health.state==='unbound'||health.cause==='auth'||health.locked)){
+        run.sink.upsert({kind:'notice',id:'notice:health',text:!health.confirmed?'尚有请求未核账，已暂停自动恢复':
+          '服务范围、凭据或任务授权需要确认，已暂停自动恢复'});
+        return;
+      }
+      const classified=classifyModelError(error);
+      const kind=classified==='auth'||classified==='context_length'||classified==='invalid_request'?classified:
+        health?.cause==='quota'?'quota':classified;
       failures++;
       const fallbackId = run.automatic ? run.automatic.alternate?.id : engineSettings.fallbackModelId;
       const fallbackDue = kind === 'quota' || (failures >= engineSettings.fallbackAfter && (isWaitable(kind) || kind === 'network'));
@@ -44,7 +60,11 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
           output: live.model.maxOutputTokens, api: live.model.api, tools: true,
           image: turn.attachments.some(a => a.kind === 'image') || !!turn.messages?.some(m => m.attachments.some(a => a.kind === 'image')),
           critical: run.access === 'edit' || !!turn.planReview || run.manualProject !== true,
-        }, id => catalog?.relayTarget?.(id));
+        }, id => {
+          const state=options.health?.(run,id);
+          if(state&&(!state.confirmed||state.locked||!['ready','probe'].includes(state.state)))return;
+          return catalog?.relayTarget?.(id);
+        });
         if (decision.action === 'hold') return hold(decision.reason);
         if (decision.action === 'confirm') return hold(`需本人确认本轮交接至 ${decision.id} 的内容和权限`);
         if (options.reserveRelay?.(run, decision.id) !== true) return hold('尚未取得接力预算');
@@ -54,7 +74,7 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
         await resumeAfterError(run,live,kind,'保留已确认进度');
         continue;
       }
-      if (!switched && fallbackId && fallbackId !== live.model.id && fallbackDue && await switchToFallback(run, live, fallbackId, kind)) {
+      if (!health && !switched && fallbackId && fallbackId !== live.model.id && fallbackDue && await switchToFallback(run, live, fallbackId, kind)) {
         switched = true;
         failures = 0;
         await resumeAfterError(run, live, kind, error);
@@ -64,12 +84,14 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
       attempt++;
       // A positive hint changes the countdown, never the number of retries available across models.
       const nominal = backoffMs(attempt, Math.max(1, retryBaseMs));
-      const delay = retryAfterMs(error) || nominal;
+      const delay = Math.max(health?.waitMs??0,retryAfterMs(error) || nominal);
       if (!Number.isFinite(retryMaxWaitMs) || !(waited + delay <= retryMaxWaitMs && nominalWaited + nominal <= retryMaxWaitMs)) {
         run.sink.upsert({ kind: 'notice', id: 'notice:wait:giveup', text: `模型${errorKindLabel[kind]}，已自动等待 ${Math.round(waited / 1000)} 秒仍未恢复，停止自动继续；可以稍后点“继续”。` });
         return;
       }
       if (!(await countdown(run, delay, kind, attempt))) return;
+      const fresh=options.health?.(run,live.model.id);
+      if(fresh&&(!fresh.confirmed||fresh.locked||!['ready','probe'].includes(fresh.state)))return;
       waited += delay;
       nominalWaited += nominal;
       await resumeAfterError(run, live, kind, error);
@@ -77,6 +99,10 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
   }
 
   async function resumeAfterError(run: Run, live: Live, kind: ModelErrorKind, error: string) {
+    if(run.routeBinding){
+      if(!options.recoveryAllowed?.(run))throw Error('等待期间恢复条件已变更');
+      run.routeRetries=(run.routeRetries??0)+1;
+    }
     run.errorMessage = null;
     run.lastStopReason = null;
     const reason = options.resumeReason?.(kind) ?? `${errorKindLabel[kind]}：${error.slice(0, 300)}`;

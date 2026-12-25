@@ -1,5 +1,7 @@
 # VERNIER
 
+**[Windows x64 路由预览版 R6](https://github.com/Apageoflove/vernier/releases/tag/v0.1.2-r6-windows)** · [直连、额度和验收范围](docs/trutina-current-guide.md#r6-直连与额度)
+
 [Linux 工作台启动与测试](#linux-工作台)
 
 VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里，你可以按对话轮次查看命令输出和文件差异，重新打开项目后继续上次的工作。

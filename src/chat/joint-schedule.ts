@@ -1,4 +1,5 @@
 /** Rank role/model pairs locally after applying policy and the operator's capability floor. */
+import { eligibleSource } from './direct-route.ts';
 import { compactTrace, needsConstraintReview } from './routing-risk.ts';
 import type { ExpertRouteProfile } from './expert-route.ts';
 import { describeModelReasoning } from './model-reasoning.ts';
@@ -61,7 +62,7 @@ export function jointSchedule(input:Request):{pick:Pair|null;rejected:Record<str
     const pin=Object.hasOwn(input.overrides,role.name) ? input.overrides[role.name] : undefined;
     for (const model of input.models) {
       if (pin && pin!==model.id) {skip('pin');continue;}
-      if (model.source!=='magpie' || model.id.startsWith('auto/') || !model.toolCall ||
+      if (!eligibleSource(model,'child') || model.id.startsWith('auto/') || !model.toolCall ||
         (vision && !model.vision) || model.contextWindowKnown!==true || !Number.isSafeInteger(model.contextWindow)
         || model.contextWindow<input.limit+2048 || !Number.isSafeInteger(model.maxOutputTokens) || model.maxOutputTokens<1) {
         skip('capability');continue;

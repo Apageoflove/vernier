@@ -41,3 +41,38 @@ test('no implicit capability, cached permission, display-name identity, or dupli
   assert.equal(catalog.relayTarget!(id),undefined);
   await catalog.stop();
 });
+
+test('independent host attestation is fresh, tied to the exact gateway row and fails closed on conflict or revocation',async t=>{
+  const id='channel/secondary';
+  const row={id,owned_by:'provider',context_window:8000,max_output_tokens:1000,tool_call:true,
+    modalities:{input:['text']},pricing:{prompt:0,completion:0}};
+  let data:unknown[]=[row];
+  const base={runtime:mkdtempSync(join(tmpRoot,'attestation-')),bus:{emit(){}} as any,
+    magpieBaseUrl:'http://127.0.0.1:3425',relayPolicy:JSON.stringify({version:1,order:['channel/main',id]}),
+    fetcher:async()=>Response.json({data})};
+  let lookup:Record<string,string>={};
+  let proof:any;
+  const catalog=createModelCatalog({...base,attestation:(input)=>{lookup={...input};return proof;}});
+  t.after(()=>catalog.stop());
+  await catalog.refresh();
+  const get=()=>catalog.relayTarget!(id);
+  assert.equal(get()?.served,undefined);
+  assert.match(lookup.digest!,/^[0-9a-f]{64}$/);
+  const valid={...lookup,served:'wire/alias',revision:'r1',issued:Date.now()-1000,until:Date.now()+60000};
+  proof=valid;
+  assert.equal(get()?.served,valid.served);
+  assert.equal(get()?.revision,'r1');
+  for(const patch of [{issued:Date.now()+5000},{until:Date.now()-1},{until:Date.now()+120000},
+    {revision:''},{id:'channel/nope'},{gateway:'http://elsewhere'},{served:id},{served:' '},{digest:'wrong'}]){
+    proof={...valid,...patch};
+    assert.equal(get()?.served,undefined,JSON.stringify(patch));
+  }
+  proof=valid;
+  data=[{...row,max_output_tokens:2000}];await catalog.refresh();
+  assert.equal(get()?.served,undefined);
+  data=[{...row,model:'wire/other'}];await catalog.refresh();
+  assert.equal(get()?.served,undefined);
+  proof=undefined;
+  assert.equal(get()?.served,undefined);
+  data=[row,row];await catalog.refresh();assert.equal(get(),undefined);
+});
