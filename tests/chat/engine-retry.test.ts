@@ -55,6 +55,17 @@ const settings = (engine: Partial<ChatSettings['engine']>): (() => ChatSettings)
   () => ({ engine: { fallbackModelId: null, fallbackAfter: 2, ...engine } }) as unknown as ChatSettings;
 
 const noFallback = async () => false;
+test('adaptive requests stop at two retries and never retry an unsettled operation',async()=>{
+  for(const allowed of [false,true]){
+    const {sink}=fakeSink();const {run,prompts}=fakeRun(sink);
+    run.routeBinding={} as NonNullable<Run['routeBinding']>;
+    const live=fakeLive(prompts);
+    live.session.prompt=async (s:string)=>{prompts.push(s);run.lastStopReason='error';run.errorMessage='429';};
+    const retry=createRetry({settings:settings({}),retryBaseMs:1,retryMaxWaitMs:1000,
+      recoveryAllowed:()=>allowed,switchToFallback:noFallback});
+    await retry(run,live,'one');assert.equal(prompts.length,allowed?3:1);
+  }
+});
 
 test('resumeText wraps the reason in the fixed system instruction', () => {
   assert.equal(

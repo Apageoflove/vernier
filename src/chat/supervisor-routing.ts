@@ -1,3 +1,4 @@
+import { highestRate } from './adaptive-cost.ts';
 import type { ModelInfo } from "./types.ts";
 
 export type SupervisorRoutingTier = "T1" | "T2" | "T3";
@@ -133,7 +134,7 @@ export function resolveSupervisorModel(requestedModelId: string | null | undefin
 /** Quote the whole token allowance at the higher rate, rounded up to USD micro-units. */
 export function estimateMicros(model: Pick<ModelInfo, "pricing">, tokens: number): number | undefined {
   if (!model.pricing) return undefined;
-  const estimate = Math.ceil(Math.max(model.pricing.prompt, model.pricing.completion) * tokens * 1_000_000);
+  const estimate = Math.ceil(highestRate(model.pricing) * tokens * 1_000_000);
   return Number.isSafeInteger(estimate) && estimate >= 0 ? estimate : undefined;
 }
 

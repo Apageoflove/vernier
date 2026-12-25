@@ -469,7 +469,9 @@ export function usageTracker(options: {
   const { ledger, bus, conversationId, session } = options;
   const now = options.now ?? Date.now;
   const liveEveryMs = options.liveEveryMs ?? 1000;
-  const lookupCost = options.lookupCost === undefined ? (id: string) => gatewayCost([id]) : options.lookupCost;
+  const lookupCost = options.lookupCost === undefined
+    ? (id:string,step:StepUsage)=>gatewayCost([id],{expected:step})
+    : options.lookupCost;
   let stepStart: number | null = null, firstOut: number | null = null, lastOut: number | null = null;
   let chars = 0, cjk = 0, lastLive = 0, lastTps: number | null = null, toolMs = 0, disposed = false;
   let prompt: { systemTokens: number; toolsTokens: number } | null = null;
@@ -563,7 +565,7 @@ export function usageTracker(options: {
     if (delay === undefined || disposed) return;
     await new Promise<void>((resolve) => { const timer = setTimeout(resolve, delay); timer.unref?.(); });
     if (disposed || options.shutdown?.aborted) return;
-    const amount = await lookupCost!(responseId).catch(() => null);
+    const amount = await lookupCost!(responseId,step).catch(() => null);
     if (disposed || options.shutdown?.aborted) return;
     if (!isCharge(amount)) return resolveCost(step, responseId, attempt + 1);
     const updated = ledger.setCost(step.id, amount, 'USD', 'gateway');

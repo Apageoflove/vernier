@@ -83,3 +83,19 @@ test('a bad receipt preserves the full debit and disables subsequent transfers',
     assert.throws(()=>book.reserve({...child,stage:'main'}),/冻结/);
   }
 });
+
+test('trusted pre-inference refusal counts a request, never credits a duplicate or an ambiguous transfer',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const book=createRequestLedger(db,{...grant,unknownCost:'ceiling'},()=>1);
+  const first=book.reserve(child);
+  assert.throws(()=>book.decline(first,'changed','proof-1'));
+  book.decline(first,child.model,'proof-1');
+  assert.deepEqual(book.accounting().actual,{requests:1,tokens:0,microUSD:0});
+  const next=book.reserve(child);
+  assert.throws(()=>book.decline(next,child.model,'proof-1'));
+  assert.equal(book.accounting().active.requests,1);
+  book.settle(next,null);
+  assert.throws(()=>book.decline(next,child.model,'proof-2'));
+  assert.equal(book.accounting().uncertain.requests,1);
+  assert.equal(book.available({...child,stage:'main',relay:true}),false);
+});

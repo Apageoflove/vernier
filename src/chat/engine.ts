@@ -1,3 +1,12 @@
+import type {Mark} from './adaptive-trace-store.ts';
+import type {Failure as TraceFailure} from './adaptive-trajectory.ts';
+import {domainOf as traceDomain} from './auto-route.ts';
+import { bindPrimary, routeAtBoundary, liveIdentity, type AdaptiveHost } from './adaptive-host.ts';
+import { handoffContext, transfer } from './adaptive-handoff.ts';
+import { observedProgress } from './adaptive-work.ts';
+import type { Admission } from './adaptive-capacity.ts';
+import { highestRate } from './adaptive-cost.ts';
+import {noteRejection,recoverChecks,type CheckHint,type ReviewNote} from './adaptive-recovery.ts';
 import {independentCheck, type CheckPlan} from './independent-check.ts';
 import {progressRoute} from './progress-route.ts';
 import { reviewedInterview } from './route-review.ts';
@@ -10,6 +19,7 @@ import { ResearchWorkflowError } from './research-workflow.ts';
 import { createToolHooks, type HookTarget } from './engine-tools.ts';
 import { commandPlanTool, type CommandPoint } from './command-plan.ts';
 import { turnVerification } from './verify-gate.ts';
+import { directCatalog, directEcho, directPermit, directTransport, eligibleSource, wireIdentity } from './direct-route.ts';
 import { createRetry, resumeText } from './engine-retry.ts';
 import { planTurn, type TurnPolicy } from './turn-plane.ts';
 import { chooseAuto, needsSecondPass, summarizeTitle, type AutoPlan } from './auto-route.ts';
@@ -109,6 +119,9 @@ export type ChatEngineOptions = {
   runBuild?: string;
   /** Trusted, per-turn upper bounds for isolated runs. Renderer input cannot supply these. */
   requestGrant?: DispatchGrant;
+  admission?: Admission;
+  health?: import('./request-dispatch.ts').DispatchHealth;
+  adaptive?: AdaptiveHost;
   /** Host opt-in only. No mode enables automatic expert execution. */
   turnPolicy?: TurnPolicy;
   checkGrant?:ReturnType<typeof import('./host-boundary.ts').desktopGrant>['guard'];
@@ -259,6 +272,18 @@ export function shouldSuspendWatchdog(state: WatchdogState): boolean {
 }
 
 export type Run = {
+  routeBinding?:ReturnType<typeof bindPrimary>;
+  routePermissionRevision?:number;
+  independentVerdict?:'pass'|'fail';
+  routeFailure?:TraceFailure;
+  routeSevere?:boolean;
+  routeCheckPending?:boolean;
+  recoveryCheck?:()=>CheckHint;
+  routeMarks?:Mark[];
+  routeOutage?:boolean;
+  routeRetries?:number;
+  routeCalls?:number;
+  handoffKey?:string;
   intent?: Intent;
   pendingRevision?: number;
   cancelAfterTool?: boolean;
@@ -386,10 +411,19 @@ type PendingAnswer = { conversationId: string; run: Run; blockId: string; questi
 
 /** Create the engine and recover turns left running by a previous process. */
 export function createChatEngine(options: ChatEngineOptions): ChatEngine {
-  const { runtime, store, bus, models } = options;
+  const { runtime, store, bus } = options;
+  const direct=options.requestGrant?.terms.flatMap(t=>t.direct?[t.direct]:[])??[];
+  if(direct.length&&(!options.health||options.adaptive?.mode!=='primary'||options.turnPolicy?.mode!=='primary-only'))
+    throw Error('自动直连需要受控主线、健康绑定和独立授权');
+  const models=direct.length?directCatalog(options.models,direct,options.requestGrant!.scope):options.models;
   const runBuild = typeof options.runBuild === 'string' && /^[a-f0-9]{64}$/.test(options.runBuild) ? options.runBuild : undefined;
   const textSegmentLimit = options.requestGrant?.textSegments ?? 1;
-  const charges = options.requestGrant && requestDispatch(store.db,options.requestGrant,options.onRequestRefused);
+  if(options.adaptive?.mode==='primary'&&(options.intentPolicy!=='versioned'||!options.requestGrant||options.turnPolicy?.mode!=='primary-only'||
+    options.requestGrant.meterOnly||(options.checkGrant&&!direct.length)))throw Error('新主路由需要独立的限额与主线授权');
+  if(options.admission&&!options.requestGrant)throw Error('组织队列需要宿主账本授权');
+  if(options.health&&(!options.requestGrant||options.requestGrant.meterOnly||options.adaptive?.mode==='shadow'))
+    throw Error('健康调度需要独立的限额授权，影子模式仅允许旁路观测');
+  const charges = options.requestGrant && requestDispatch(store.db,options.requestGrant,options.onRequestRefused,options.admission,options.health,models);
   // The transcript is ordered by insertion, even when imported turns have older timestamps.
   const latestVisibleTurn = store.db.prepare(`
     SELECT id, json_extract(json, '$.planReview.kind') AS plan_kind FROM turns
@@ -709,32 +743,83 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if(s.rules.some(t=>/离线|不联网|禁止联网|不外发/.test(t))&&!['edit','write','ledger_update','todo'].includes(name))
       return '当前置顶约束只允许本地工具。';
   }
+  const reviewKey=(run:Run)=>'route-review:v1:'+run.conversationId+':'+run.turn.id;
+  const reviewRows=(run:Run)=>requirements.list(run.conversationId).filter(r=>
+    r.turnId===run.turn.id&&!r.kind&&!r.specEvidence&&r.status!=='dropped-by-user');
+  function reviewContext(run:Run,plan:CheckPlan,criteria:ReturnType<typeof reviewRows>){
+    const current=requireConversation(run.conversationId),state=goals(run);
+    const model=run.turn.modelId&&models.get(run.turn.modelId);
+    const service=model&&options.adaptive&&liveIdentity(options.adaptive,models,model);
+    if(!state||state.conflicts.length||!service||run.routeBinding&&service!==run.routeBinding.version||
+      JSON.stringify([...plan.required].sort())!==JSON.stringify(criteria.map(r=>r.id).sort()))
+      throw Error('恢复前需要重新核对独立验收范围');
+    return {conversation:run.conversationId,turn:run.turn.id,epoch:state.epoch,service,
+      scope:JSON.stringify([pathKey(current.project),runBackendId(run),current.permission,run.turn.access,run.turn.scope]),
+      thinking:current.thinking,permissions:current.permissionRevision??0,
+      runner:plan.runner,revision:plan.revision,plan:plan.scope,snapshot:plan.snapshot(),criteria};
+  }
+
+  function restoration(run:Run){
+    const note=store.getState<ReviewNote>(reviewKey(run));
+    if(!note&&!run.turn.blocks.some(b=>b.kind==='notice'&&b.id==='notice:independent-check'))return;
+    return ()=>{
+      const rows=reviewRows(run);
+      const plan=options.turnChecks?.(structuredClone(rows));
+      const current=store.getState<ReviewNote>(reviewKey(run));
+      if(!note?.proof||!plan||!current||current.proof!==note.proof)throw Error('缺少当前独立验收检查点');
+      return recoverChecks(current,reviewContext(run,plan,rows));
+    };
+  }
+
   async function verifyDelivery(run:Run) {
     const state=goals(run),id=run.conversationId;
     if(!options.turnChecks||!state||state.conflicts.length||state.epoch!==run.projectedEpoch)return;
-    const rows=()=>requirements.list(id).filter(r=>r.turnId===run.turn.id&&!r.kind&&!r.specEvidence&&r.status!=='dropped-by-user');
+    const rows=()=>reviewRows(run);
     const items=rows(),snapshot=JSON.stringify(items);
     if(!items.length)return;
+    const key=reviewKey(run);
+    const previous=run.routeBinding?store.getState<ReviewNote>(key):undefined;
+    if(run.routeBinding){
+      // Revoke the old handoff before awaiting a new verifier. A crash cannot reuse stale guidance.
+      run.routeCheckPending=true;
+      store.setState(key,{state:'checking'});
+    }
     const plan=options.turnChecks(structuredClone(items));
     if(!plan||JSON.stringify([...plan.required].sort())!==JSON.stringify(items.map(r=>r.id).sort()))return;
     // Bind all rows to the current artifact and immutable ledger revisions before updating any.
-    const check=independentCheck({...plan,scope:run.turn.id+':'+plan.scope,revision:state.epoch});
+    const context=run.routeBinding?reviewContext(run,plan,items):undefined;
+    const check=independentCheck({...plan,required:items.map(r=>r.id),scope:run.turn.id+':'+plan.scope,revision:state.epoch});
     const start=now();
     const result=await check.evaluate(run.assistantText).finally(()=>{
       (run.turn.intervals??=[]).push({phase:'check',start,end:now()});
     });
-    if(!result.receipt||!check.accepts(run.assistantText,result.receipt)||run.controller.signal.aborted||
-      goals(run)?.epoch!==state.epoch||JSON.stringify(rows())!==snapshot||runs.get(id)!==run)return;
+    if(run.controller.signal.aborted||goals(run)?.epoch!==state.epoch||JSON.stringify(rows())!==snapshot||runs.get(id)!==run)return;
+    if(context&&(context.snapshot!==plan.snapshot()||requireConversation(id).permissionRevision!==run.routePermissionRevision))return;
+    if(result.rejected&&result.diagnosis){
+      if(context){
+        const note=noteRejection(context,result.diagnosis,run.assistantText,previous??undefined);
+        store.setState(key,note);
+      }
+      run.independentVerdict='fail';run.routeFailure=result.failure;
+      run.routeSevere=result.diagnosis.severe;run.routeCheckPending=false;
+    }
+    if(!result.receipt||!check.accepts(run.assistantText,result.receipt))return;
     store.db.exec('SAVEPOINT verify_delivery');
     try {
       for(const item of items){
         const r=requirements.update(id,{id:item.id,status:'done',evidence:'host:'+result.receipt.id},false);
         store.setState('host-proof:'+r.id,JSON.stringify([state.epoch,r.revision,r.updatedAt,r.evidence]));
       }
+      if(context)store.setState(reviewKey(run),undefined);
       store.db.exec('RELEASE verify_delivery');
+      run.routeCheckPending=false;
+      run.independentVerdict='pass';
     } catch(error){
       store.db.exec('ROLLBACK TO verify_delivery; RELEASE verify_delivery');
       throw error;
+    }
+    if(run.routeBinding&&run.sink.get('notice:independent-check')){
+      run.sink.upsert({kind:'notice',id:'notice:independent-check',text:'已重新执行全部独立检查，验收通过。'});
     }
     run.delivery?.recheckVerifiedWrite();
   }
@@ -1345,7 +1430,37 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         }
         if (intent?.kind === 'relay' && (!run || !run.live ||
           !relayAvailable(run,run.live.model.id,intent.from,model))) throw new Error('接力条件已变更，已挂起');
-        return charges.call(id,stage,model,send,intent,optionsForStream?.signal ?? run?.controller.signal);
+        const binding=stage==='main'?run?.routeBinding:undefined;
+        const revision=run?.intent?.revision;
+        return charges.call(id,stage,model,send,intent,optionsForStream?.signal ?? run?.controller.signal,
+          binding&&run?()=>{
+            const current=store.getConversation(run.conversationId);
+            if(!current||runs.get(run.conversationId)!==run||run.pendingRevision||run.controller.signal.aborted||
+              run.intent?.revision!==revision||run.turn.outcome||run.pendingApprovals||run.activeTools||
+              current.permissionRevision!==run.routePermissionRevision||current.thinking!==binding.selected.thinking||
+              (current.modelId&&current.modelId!==binding.selected.model))throw Error('任务授权或目标已变化');
+            if(!run.routeCalls)run.recoveryCheck?.();
+            if(run.routeCalls){
+              const state=goals(run);
+              const step=usageSteps.steps(run.conversationId,run.turn.id).findLast(s=>s.stage==='main');
+              const usage=run.usage.contextTokens??run.turn.usage?.contextTokens??Buffer.byteLength(run.turn.userText)+2048;
+              const progress=observedProgress([],usage);
+              progress.last=binding.selected.model;
+              progress.completed=state?.nodes.filter(n=>n.state==='done').length??0;
+              progress.remaining=Math.max(1,state?.nodes.filter(n=>n.state==='open').length??1);
+              progress.failures=run.consecutiveToolErrors??0;
+              progress.rejected=run.independentVerdict==='fail';
+              if(step?.cacheReported&&step.modelId===model.id&&Date.now()-Date.parse(step.at)<300000)
+                progress.cached={model:model.id,hit:step.cacheRead,write:step.cacheWrite};
+              if(state?.conflicts.length)progress.pause='revision';
+              if(run.loopPaused||run.intent?.kind==='cancel')progress.pause='cancelled';
+              if(!progress.pause)observeTrajectory(run,model.id,run.routeCalls);
+              binding.progress(state?.nodes.find(n=>n.id===state.focus)?.text??run.turn.userText,progress);
+            }
+            binding.check(model);
+            run.routeCalls=(run.routeCalls??0)+1;
+            delete run.recoveryCheck;
+          }:undefined);
       };
       if (limit > 0 && id) {
         const run = runForTurn();
@@ -1560,12 +1675,6 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   const reasoningByMessage = new WeakMap<object, number>();
   const providerReasoning = (message: object) => reasoningByMessage.get(message);
   /** Match the catalog's registration convention before a priced sibling can receive the prompt. */
-  function wireIdentity(info:ModelInfo) {
-    const provider = info.source === 'magpie' ? 'magpie' : info.id.startsWith('custom:') ? 'custom-'+info.providerId : info.providerId;
-    const id = info.source === 'magpie' ? info.id : info.id.slice(info.id.indexOf('/')+1);
-    return {provider,id};
-  }
-
   async function modelFor(info: ModelInfo, conversationId?: string, wire?: ReturnType<typeof wirePrefixTracker>,
     audit?: {id:string; lane:'child'|'review'|'writer'|'automation'|'route'; requested?:ThinkingLevel}): Promise<{ modelRuntime: ModelRuntime; model: PiModel; summaries: { translator: Translator | null; providerCache: (message: object) => ProviderCacheUsage | undefined } }> {
     const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
@@ -1590,6 +1699,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const actual=(m.id===model.id && m.provider===model.provider ? models.get(info.id) ?? info :
         models.list().find(candidate=>{const wire=wireIdentity(candidate);return wire.id===m.id&&wire.provider===m.provider&&candidate.api===m.api;})) ?? info;
       const identity=wireIdentity(actual);
+      const approved=directPermit(actual);
+      const echo=approved?directEcho(actual.api,approved.served):undefined;
+      const transport=approved?directTransport(approved,()=>!!directPermit(actual),streamOptions?.fetch):undefined;
       const choice = audit?.requested ?? (conversationId ? runs.get(conversationId)?.autoEffort ?? store.getConversation(conversationId)?.thinking : undefined)
         ?? streamOptions?.reasoning ?? 'off';
       // Pi clamps unknown rungs to off. Only restore a wire value for the exact registered target.
@@ -1621,6 +1733,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const level=effort && actual.reasoning ? thinkingFor(effort,actual,conversationId) : undefined;
       const response = original(m, context, {
         ...streamOptions,
+        ...(transport?{fetch:transport.request}:{}),
         ...(level ? {reasoning:level==='off'?undefined:level} : {}),
         // One paid stream may issue exactly one provider request, including in child runtimes.
         ...(charges ? { maxRetries: 0, disableContinuation: true } : {}),
@@ -1635,6 +1748,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
             payload = nativeReasoningPayload(live, extended, payload);
           }
           const next = await streamOptions?.onPayload?.(payload, source) ?? payload;
+          if(approved){
+            const current=models.get(actual.id);
+            if(!current||!directPermit(current)||source.id!==identity.id||source.provider!==identity.provider||
+              source.api!==actual.api||(next as {model?:unknown})?.model!==identity.id)
+              throw Error('直连配置或请求目标已变化');
+          }
           const api = (['openai-completions', 'openai-responses', 'anthropic-messages'] as const).find(protocol => protocol === source.api);
           if (source.id===identity.id && source.provider===identity.provider && api===actual.api) {
             evidence=wireEvidence(actual,choice,next);
@@ -1664,6 +1783,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           return prepared;
         },
         onProviderStreamEvent: async (data, source) => {
+          echo?.accept(data);
           if (evidence && !evidence.confirmed) {
             const raw=data as {response?:unknown;message?:unknown}|null;
             const reply=raw?.response ?? raw?.message ?? data;
@@ -1682,6 +1802,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         const result = response.result.bind(response);
         response.result = async () => {
           const message = await result();
+          transport?.record(message);
+          if(echo&&message.stopReason!=='error'&&message.stopReason!=='aborted'){
+            const served=echo.confirm(message.responseId);
+            if(message.responseModel&&message.responseModel!==served)throw Error('直连终态身份不一致');
+            message.responseModel=served;
+          }
           if (reasoningCount !== undefined) reasoningByMessage.set(message, reasoningCount);
           if (counters && message.stopReason !== 'error' && message.stopReason !== 'aborted') {
             observedCache.set(message, { ...counters, domain });
@@ -1766,13 +1892,13 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
 
   /** A cached row or a price in a prompt is insufficient authority for cross-model delegation. */
   function jointEligible(run:Run|null|undefined,info:ModelInfo) {
-    if (!run?.manualProject || !charges || run.controller.signal.aborted || info.source!=='magpie') return false;
+    if (!run?.manualProject || !charges || run.controller.signal.aborted || !eligibleSource(info,'child')) return false;
     const target=models.relayTarget?.(info.id);
     if (!target?.trusted || !target.served || !target.tools || target.id!==info.id || !target.price ||
         target.context!==info.contextWindow || target.output!==info.maxOutputTokens || target.api!==info.api ||
         (info.vision && !target.image) || target.price.prompt!==info.pricing?.prompt || target.price.completion!==info.pricing.completion) return false;
     return charges.childAvailable(run.turn.id,{...wireIdentity(info),contextWindow:info.contextWindow,maxTokens:info.maxOutputTokens},
-      target.served,Math.ceil(Math.max(target.price.prompt,target.price.completion)*1e9));
+      target.served,Math.ceil(Math.max(highestRate(target.price),highestRate(info.pricing))*1e9));
   }
 
   /** Keep the previous record as provenance even when superseded. The branch still owns the transcript. */
@@ -2212,6 +2338,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         reconcileSteerQueue(conversation.id,run.turn.id);
         const state=goals(run);
         if(state)run.projectedEpoch=state.epoch;
+        if(state&&run.automatic&&run.autoEffort&&options.adaptive?.mode==='shadow'){
+          observeAuto(run,live.model.id,run.autoEffort,run.usage.contextTokens??Buffer.byteLength(run.turn.userText)+4096,[run.turn],state);
+        }
         let method='';
         if(state&&run.automatic&&run.autoEffort&&!mainOnly(run.turn)&&!run.pendingApprovals&&
            !run.activeTools&&!run.awaitingAnswer&&!run.controller.signal.aborted&&
@@ -2240,6 +2369,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
             session.setThinkingLevel(thinkingFor(run.autoEffort,live.model,conversation.id));
             run.progressBase=run.progressKey=undefined;
           }
+        }
+        if(run.handoffKey){
+          const note=handoffContext(run.handoffKey,transferBoundary(run));
+          if(!note)throw Error('交接内容已变化，请核对后继续');
+          projected.push({role:'user',content:note,timestamp:Date.now()});
+          delete run.handoffKey;
         }
         const directive=[run.intent && latestInstruction(run.intent),state&&state.seen.length>1?outline(state):'',method].filter(Boolean).join('\n');
         if (directive) projected.push({role:'user',content:directive,timestamp:Date.now()});
@@ -2596,6 +2731,49 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     }
   }
 
+  function observeTrajectory(run:Run,id:string,consumed:number){
+    const host=options.adaptive,trace=host?.trajectory,turn=run.turn;
+    if(!host||!trace||!consumed||turn.messages?.length!==1||turn.outcome||turn.resumeRequests?.length||
+      run.controller.signal.aborted||run.pendingRevision||run.awaitingAnswer||run.pendingApprovals||run.activeTools)return;
+    try{
+      const model=models.get(id);
+      const service=model&&liveIdentity(host,models,model);
+      if(!service||!model||run.routeBinding&&run.routeBinding.version!==service)return;
+      const shot=trace.store.inspect({task:turn.id,text:turn.userText,role:'primary',service,domain:traceDomain(turn.userText),
+        blocks:turn.blocks,tariff:model.pricing,consumed});
+      if(!shot||run.routeMarks?.some(m=>m.point.after===shot.mark.point.after))return;
+      (run.routeMarks??=[]).push(shot.mark);
+      trace.observe?.(structuredClone(shot.estimate));
+    }catch{/* Observation is optional and cannot authorize, retry or reject a stream. */}
+  }
+
+  function observeAuto(run:Run,baseline:string,preferred:ThinkingLevel,context:number,history:Turn[],state?:Living){
+    const host=options.adaptive;
+    if(host?.mode!=='shadow'||run.turn.attachments.length||!run.manualProject)return;
+    try{
+      const last=history.at(-1);
+      const step=last?usageSteps.steps(run.conversationId,last.id).findLast(s=>s.stage==='main'):undefined;
+      const progress=observedProgress(history,context,step);
+      if(state){
+        progress.last=baseline;
+        progress.remaining=state.nodes.filter(n=>n.state==='open').length;
+        progress.completed=state.nodes.filter(n=>n.state==='done').length;
+        progress.failures=run.consecutiveToolErrors??0;
+        progress.rejected=run.turn.blocks.some(b=>b.kind==='subagent'&&b.verdict==='FAIL');
+        if(run.pendingApprovals||run.activeTools||run.awaitingAnswer)progress.pause='approval';
+        if(state.conflicts.length||run.pendingRevision)progress.pause='revision';
+        if(run.turn.outcome)progress.pause='unknown-write';
+        if(run.controller.signal.aborted)progress.pause='cancelled';
+        if(!progress.pause&&host.trajectory)observeTrajectory(run,baseline,
+          usageSteps.steps(run.conversationId,run.turn.id).filter(s=>s.stage==='main').length);
+      }
+      routeAtBoundary({host,baseline,preferred,progress,scope:run.turn.id,catalog:models,
+        text:state?.nodes.find(n=>n.id===state.focus)?.text??run.turn.userText,
+        boundary:state?'progress':'start',handoffTokens:Math.min(context,3072),
+        limit:Math.min(2048,models.get(baseline)?.maxOutputTokens??2048)});
+    }catch{/* Shadow cannot change the live stream, its prompt or grant. */}
+  }
+
   /** Auto is a per-conversation preference. An explicit host policy keeps the
    * separate first-turn grant and may never be bypassed by the desktop setting. */
   async function plannedSession(run:Run,conversation:Conversation):Promise<Conversation> {
@@ -2603,6 +2781,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const turn=run.turn;
     // Explicit host grants and reviews take precedence. Do not re-route a resume.
     const strategy=conversation.autoRoute;
+    if(options.adaptive?.mode==='shadow'&&options.adaptive.shadowDirect&&conversation.modelId&&
+      (!strategy||strategy==='manual')&&!policy&&!charges&&!options.checkGrant&&!turn.versionOf&&!turn.planReview){
+      const history=store.listTurns(conversation.id).filter(t=>t.id!==turn.id);
+      observeAuto(run,conversation.modelId,conversation.thinking,
+        (history.at(-1)?.usage?.contextTokens??0)+Buffer.byteLength(turn.userText)+4096,history);
+    }
     if(strategy && strategy!=='manual' && !policy && !charges && !options.checkGrant &&
        (run.manualProject || conversation.origin==='assistant:app' || conversation.origin.startsWith('bot:')) && !turn.planReview && !turn.versionOf){
       await models.waitForInitialModel?.(null);
@@ -2614,20 +2798,41 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const plan=chooseAuto({strategy,text:turn.userText,context,
         vision:turn.attachments.some(a=>a.kind==='image'),video:turn.attachments.some(a=>a.kind==='video')},models.list(),history);
       if(!plan)throw Error('Auto 没有找到满足工具、附件和上下文要求的 Magpie 模型，请手动选择');
+      observeAuto(run,plan.primary.id,plan.primary.thinking,context,history);
       run.automatic=plan;
       run.autoEffort=plan.primary.thinking;
       return {...conversation,modelId:plan.primary.id,thinking:run.autoEffort};
     }
     if(!policy||!charges||!run.manualProject||turn.versionOf||turn.planReview||turn.attachments.length||
-        turn.knowledgeLibraryIds||turn.parentTurnId||turn.messages?.length!==1)return conversation;
+        turn.knowledgeLibraryIds||turn.parentTurnId||turn.messages?.length!==1){
+      if(options.adaptive?.mode==='primary'&&run.manualProject)throw Error('当前请求不在主路由授权范围');
+      return conversation;
+    }
     await models.waitForInitialModel?.(conversation.modelId);
     if(run.controller.signal.aborted)return conversation;
     const settings=options.settings();
-    const decision=planTurn({policy,catalog:models,account:charges,scope:turn.id,text:turn.userText,
+    const decision=planTurn({policy,catalog:models,account:charges,scope:turn.id,text:turn.userText,attestWindow:options.adaptive?.mode==='primary',
       context:Buffer.byteLength(turn.userText)+2048,preferred:conversation.thinking,
       limit:settings.engine.turnBudgetTokens||8192,pin:conversation.modelId,
       roles:()=>automaticRouteProfiles(settings),overrides:settings.subagents.models,
       mainOnly:mainOnly(turn)||!settings.subagents.enabled});
+    if(options.adaptive){
+      const host=options.adaptive;
+      const history=store.listTurns(conversation.id).filter(t=>t.id!==turn.id);
+      const prior=history.at(-1);
+      const step=prior?usageSteps.steps(conversation.id,prior.id).findLast(s=>s.stage==='main'):undefined;
+      const context=(prior?.usage?.contextTokens??0)+Buffer.byteLength(turn.userText)+2048;
+      const params={host,baseline:decision.primary?.id??'',text:turn.userText,scope:turn.id,catalog:models,
+        preferred:conversation.thinking,limit:settings.engine.turnBudgetTokens||8192,pin:conversation.modelId,
+        progress:observedProgress(history,context,step),boundary:'start' as const,handoffTokens:Math.min(context,3072),
+        trusted:{account:charges,policy,plan:decision}};
+      const result=routeAtBoundary(params);
+      if(host.mode==='primary'){
+        run.routeBinding=bindPrimary(params,result);
+        run.routePermissionRevision=conversation.permissionRevision;
+        return {...conversation,modelId:run.routeBinding.selected.model};
+      }
+    }
     if(policy.mode!=='primary-only')return conversation;
     if(!decision.primary)throw Error('无获准的主会话模型或可用额度');
     // A tier requiring a different explicit effort is advisory only. Never change
@@ -2807,14 +3012,55 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if(options.intentPolicy==='versioned'&&!relayEffort(info,requireConversation(run.conversationId).thinking))return;
     const {prompt,completion} = target.price;
     if (![prompt,completion].every(n=>Number.isFinite(n) && n>=0)) return;
-    const intent = {kind:'relay' as const,from,served:target.served,nanoUSDPerToken:Math.ceil(Math.max(prompt,completion)*1e9)};
+    const intent = {kind:'relay' as const,from,served:target.served,nanoUSDPerToken:Math.ceil(Math.max(highestRate(target.price),info.pricing?highestRate(info.pricing):0)*1e9)};
     const {provider,id:wireId} = wireIdentity(info);
     const model = wire ?? {provider,id:wireId,contextWindow:info.contextWindow,maxTokens:info.maxOutputTokens};
     if (model.provider !== provider || model.id !== wireId || !charges.available(run.turn.id,model,intent)) return;
     return intent;
   }
 
+  function transferBoundary(run:Run){
+    const current=requireConversation(run.conversationId);
+    return {turn:run.turn,state:goals(run),rows:requirements.list(run.conversationId),review:run.recoveryCheck?.(),
+      scope:JSON.stringify([run.conversationId,pathKey(current.project),current.permission,runBackendId(run)]),
+      permissions:current.permissionRevision??0,
+      cancelled:run.controller.signal.aborted||run.timedOut||!!run.preempting||run.intent?.kind==='cancel',
+      pending:!!(run.pendingRevision||run.pendingApprovals||run.activeTools||run.runCalls?.size||run.awaitingAnswer),
+      uncertainBill:charges?.remaining(run.turn.id)==null};
+  }
+
+  // A resume is pinned to the previously served identity. Only the ordered relay path can offer a different one.
+  function continuationBinding(run:Run,id:string){
+    const host=options.adaptive,policy=options.turnPolicy;
+    if(!host||!policy||!charges||!run.manualProject||!id||run.turn.attachments.length||run.turn.planReview||
+      run.turn.knowledgeLibraryIds||run.turn.versionOf)throw Error('当前任务不支持自动接力');
+    const current=requireConversation(run.conversationId);
+    if(current.modelId&&current.modelId!==id)throw Error('不能更换指定模型');
+    const capsule=transfer(transferBoundary(run));
+    if(!capsule.binding)throw Error('交接需先核对回执与任务范围');
+    const context=(run.usage.contextTokens??run.turn.usage?.contextTokens??Buffer.byteLength(run.turn.userText)+2048)+
+      Buffer.byteLength(capsule.body);
+    const limit=options.settings().engine.turnBudgetTokens||8192;
+    const scope=run.turn.id,preferred=current.thinking;
+    const plan=planTurn({policy,catalog:models,account:charges,scope,text:run.turn.userText,context,preferred,limit,pin:id,attestWindow:true,
+      roles:()=>[],overrides:{},mainOnly:true});
+    const progress={...observedProgress([],context),last:id};
+    const params={host,baseline:id,text:run.turn.userText,scope,catalog:models,preferred,limit,pin:id,
+      progress,boundary:'resume' as const,handoffTokens:0,trusted:{account:charges,policy,plan}};
+    const result=routeAtBoundary(params);
+    return bindPrimary(params,result);
+  }
+
   const promptWithRecovery = createRetry({ settings: options.settings, retryBaseMs, retryMaxWaitMs, switchToFallback, catalog:models,
+    health:options.health?(run,id)=>{
+      const info=models.get(id);
+      const wire=info&&wireIdentity(info);
+      const view=wire?options.health!.gate.peek(wire.provider+'/'+wire.id):{state:'unbound' as const,waitMs:Infinity};
+      return {...view,confirmed:charges?.remaining(run.turn.id)!=null,
+        locked:!!(requireConversation(run.conversationId).modelId||run.pendingRevision||run.pendingApprovals||
+          run.activeTools||run.runCalls?.size||run.awaitingAnswer||run.preempting||run.timedOut||run.turn.outcome)};
+    }:undefined,
+    recoveryAllowed:run=>!!transfer(transferBoundary(run)).binding,
     resumeReason: kind => errorKindLabel[kind] + '，保留已确认进度',
     reserveRelay(run,id) {
       const current = run.live?.session.model;
@@ -2856,7 +3102,10 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const intent = offer && relayAvailable(run,id,offer.from,model);
       if (charges && !intent) return false;
       if(selected && (!canAutoRelay(run)||info.source!=='magpie'||!info.toolCall))return false;
+      const binding=run.routeBinding?continuationBinding(run,id):undefined;
+      if(binding)binding.check(model);
       await live.session.setModel(model);
+      if(binding)run.routeBinding=binding;
       if(selected){
         run.autoEffort=selected.thinking;
         live.session.setThinkingLevel(thinkingFor(selected.thinking,info,run.conversationId));
@@ -2878,6 +3127,11 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     // The next turn rebuilds the session with the conversation's own model.
     live.key += '|fallback';
     run.turn.modelId = info.id;
+    if(run.routeBinding){
+      const capsule=transfer(transferBoundary(run));
+      if(!capsule.binding)throw Error('接力期间任务状态发生变化');
+      run.handoffKey=capsule.binding;
+    }
     run.sink.upsert({ kind: 'notice', id: 'notice:fallback', text: selected ? 'Auto · '+(kind==='unknown'?'不确定性复核':errorKindLabel[kind])+' → '+info.id+' · '+selected.thinking : `模型 ${from} ${errorKindLabel[kind]}，本轮改用备用模型 ${info.id} 继续` });
     return true;
   }
@@ -3168,7 +3422,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   async function finish(run: Run, live: Live | null, conversation: Conversation, gitBefore: string[] | null) {
     // Classification still sees the original provider response, but the turn and notifications do not.
     if (run.errorMessage && (run.lastStopReason === 'error' || charges || (run.turn.modelId && models.relayOrder?.includes(run.turn.modelId)))) {
-      run.errorMessage = '模型请求已停止 · ' + errorKindLabel[classifyModelError(run.errorMessage)];
+      const failure=classifyModelError(run.errorMessage);
+      run.routeOutage=['network','overloaded','rate_limit'].includes(failure);
+      run.errorMessage = '模型请求已停止 · ' + errorKindLabel[failure];
     }
     run.operatorGate?.resolve();
     delete run.operatorGate;
@@ -3322,6 +3578,17 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const reasons = requirements.list(run.conversationId)
       .filter(item=>item.turnId===turn.id && item.status==='blocked')
       .map(item=>(item.evidence || item.text).slice(0,240));
+    if(run.routeBinding&&run.routeCheckPending){
+      reasons.push('独立检查未完成');
+      turn.verification.state='unverified';
+      run.sink.upsert({kind:'notice',id:'notice:independent-check',text:'独立检查未完成，先核对验收环境。'});
+    }
+    if(run.routeBinding&&run.independentVerdict==='fail'){
+      // A normal model stop cannot overrule an executed, failing host assertion.
+      reasons.push('独立验收未通过');
+      turn.verification.state='failed';
+      run.sink.upsert({kind:'notice',id:'notice:independent-check',text:'独立验收未通过，已保留任务进度'});
+    }
     if (reasons.length && finalStatus === 'done') finalStatus = 'incomplete';
     const state = goals(run);
     const accepted = state && state.nodes.some(n=>n.state==='done') &&
@@ -3334,7 +3601,35 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     };
     turn.status = finalStatus;
     turn.endedAt = now();
-    turn.timing = turnTiming(turn,usageSteps.steps(turn.conversationId,turn.id));
+    const steps=usageSteps.steps(turn.conversationId,turn.id);
+    turn.timing = turnTiming(turn,steps);
+    if(options.adaptive?.mode==='primary'&&(options.adaptive.history||options.adaptive.trajectory)&&run.routeBinding&&
+      !turn.outcome&&turn.status!=='aborted'&&!run.controller.signal.aborted&&turn.messages?.length===1){
+      try{
+        const {version,selected}=run.routeBinding;
+        const main=steps.filter(s=>s.stage==='main');
+        const served=models.relayTarget?.(selected.model)?.served;
+        const current=models.get(selected.model);
+        const known=served&&current&&liveIdentity(options.adaptive,models,current)===version&&main.length&&
+          main.every(s=>s.modelId===selected.model&&s.responseModel===served);
+        const verdict=run.routeOutage?'outage':run.independentVerdict;
+        if(verdict&&(verdict==='outage'||known)&&(verdict!=='pass'||turn.status==='done')&&
+          turn.modelId===selected.model&&(!charges?.accounting().uncertain.requests||verdict==='outage')){
+          try{
+            if(verdict!=='outage'&&served&&run.routeCalls&&run.routeMarks&&!turn.resumeRequests?.length&&
+              !charges?.accounting().uncertain.requests&&models.get(selected.model)&&
+              liveIdentity(options.adaptive,models,models.get(selected.model)!)===version){
+              for(const mark of run.routeMarks)options.adaptive.trajectory?.store.finish(mark,{
+                service:version,role:'primary',text:turn.userText,task:turn.id,domain:traceDomain(turn.userText),
+                blocks:turn.blocks,steps,requests:run.routeCalls,model:selected.model,served,verdict,failure:run.routeFailure});
+            }
+          }catch{/* A trajectory write fault must not discard the independently checked profile. */}
+          options.adaptive.history?.record({task:turn.id,text:turn.userText,service:version,domain:selected.work.domain,role:'primary',
+            verdict,reworked:!!run.completedBeforeResume||!!turn.resumeRequests?.length||!!run.inEndCheckFollowUp||
+              turn.blocks.some(b=>b.kind==='tool'&&b.status==='error'),severe:verdict==='fail'&&!!run.routeSevere});
+        }
+      }catch{/* A telemetry fault cannot replace delivery or create a retry. */}
+    }
     persist(run);
     if (runs.get(run.conversationId) === run) runs.delete(run.conversationId);
     // F2: the run is over; its record has nothing left to tell a restart.
@@ -3527,7 +3822,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           ?{...m,sections:{...m.sections,method:'\n'+mounted}}:m)};
         if(execution.agentThinking){
           const current=models.get(info.id);
-          if(!current||current.id!==info.id||current.source!=='magpie'||!current.toolCall||current.api!==info.api||
+          if(!current||current.id!==info.id||!eligibleSource(current,'child')||!current.toolCall||current.api!==info.api||
               !describeModelReasoning(current).supported.includes(execution.agentThinking))
             throw Error('子代理型号或思考档位已变更');
         }
@@ -4508,6 +4803,14 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const access = turn.access ?? turnAccess.get(turn.id) ?? 'read';
     const run = createRun(id, conversation.project, turn, access);
     run.manualProject = !!turn.manualStart && conversation.origin==='user' && !profiled(id);
+    if(options.adaptive?.mode==='primary'){
+      run.recoveryCheck=restoration(run);
+      run.recoveryCheck?.();
+      run.routeBinding=continuationBinding(run,resumeModel??'');
+      run.routePermissionRevision=conversation.permissionRevision;
+      run.handoffKey=transfer(transferBoundary(run)).binding;
+      if(!run.handoffKey)throw Error('恢复需要已确认的任务检查点');
+    }
     // A resumed model can paraphrase an earlier command. Check the effect class,
     // not a truncated, redacted command string from the transcript.
     run.completedBeforeResume=new Set(turn.blocks.filter(b=>b.kind==='tool'&&b.status==='done')

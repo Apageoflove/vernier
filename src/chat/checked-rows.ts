@@ -49,7 +49,7 @@ export function checkedRows(plan:{
  const check=(rows:unknown[])=>ids.map((id,i)=>({id,ok:plan.verify(i,rows[i])===true}));
  const gate=independentCheck({...plan,required:ids,run:async body=>({exit:0,skipped:0,checks:check(parse(body))})});
  let prior:unknown[]|undefined;
- let version=0;
+ let version=0,checking=false;
  return {
    async submit(raw:string,expected:number){
     if(!baseline||snapshot()!==baseline||version!==expected)throw Error('题面或候选版本已变更');
@@ -60,7 +60,13 @@ export function checkedRows(plan:{
      return row;
     });
     const body=JSON.stringify(merged);
-    const verification=await gate.evaluate(body);
+    // Identical merged candidates race on the same verifier key. Only the first
+    // submission for this version may own the check, including when it fails.
+    if(checking)throw Error('本版本正在复核');
+    checking=true;
+    let verification;
+    try{verification=await gate.evaluate(body);}
+    finally{checking=false;}
     if(snapshot()!==baseline||version!==expected)throw Error('复核期间版本已变更');
     const marks=check(merged).map(c=>c.ok);
     if(marks.every(Boolean)!==gate.accepts(body,verification.receipt))throw Error('验卷不一致');

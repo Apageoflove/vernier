@@ -2,12 +2,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { capacity } from '../../src/chat/adaptive-capacity.ts';
 import { requestDispatch } from '../../src/chat/request-dispatch.ts';
 
 const grant = { id:'fixture',scope:'t1',until:Date.now()+60_000,requests:3,tokens:3300,microUSD:330,
   main:{requests:1,tokens:1100,microUSD:110},models:['local/first'],
   terms:[{ provider:'local',id:'first',served:'actual',nanoUSDPerToken:100 }] };
 const model = { id:'first',provider:'local',contextWindow:1000,maxTokens:100 };
+
+test('shared admission holds through the actual stream and rechecks authorization after waiting',async t=>{
+  const db=new DatabaseSync(':memory:'); t.after(()=>db.close());
+  const gate=capacity(db,'org',{slots:1,perUser:1,perProject:1,mainSlots:1,waitMs:100,
+    perMinute:{requests:5,tokens:6000,microUSD:700}});
+  const a=requestDispatch(db,grant,undefined,{gate,user:'u',project:'p'});
+  const pending=Promise.withResolvers<any>();
+  let calls=0;
+  const send=()=>{calls++;return {result:()=>pending.promise};};
+  assert.equal(a.remaining('t1'),330);
+  await a.call('t1','main',model,send);
+  assert.equal(a.remaining('t1'),null);
+  await assert.rejects(a.call('t1','main',model,send),/未派发/);
+  assert.equal(calls,1);assert.equal(a.accounting().active.requests,1);
+  const copy={...model};
+  const next=a.call('t1','main',copy,send);
+  copy.maxTokens=99;
+  pending.resolve({responseModel:'actual',stopReason:'stop',usage:{input:12,output:8,cacheRead:0,cacheWrite:0,totalTokens:20}});
+  await assert.rejects(next,/变更/);
+  assert.equal(calls,1);assert.equal(a.remaining('t1'),328);
+  assert.equal(a.remaining('other'),null);
+  assert.equal(db.prepare('SELECT count(*) n FROM route_jobs_v1 WHERE finished IS NULL').get()!.n,0);
+});
 
 test('only refused dispatches notify the host, without arguments, extra debits or altered errors',async t => {
   const db = new DatabaseSync(':memory:');
@@ -137,4 +161,88 @@ test('aborted streams, service mismatches and incomplete usage freeze all remain
     await assert.rejects(call(),/冻结/);
     assert.equal(dispatch.balance().held.tokens,1100);
   }
+});
+
+import { routeHealth } from '../../src/chat/adaptive-health.ts';
+import type { DispatchHealth } from '../../src/chat/request-dispatch.ts';
+
+function guarded() {
+  const db=new DatabaseSync(':memory:');
+  let group='shared';
+  const gate=routeHealth(db,{tenant:'tenant',bind:route=>({quota:route,pool:route==='local/third'?'other':group,
+    credential:'key',service:'edge'})});
+  const terms=['first','second','third'].map(id=>({...grant.terms[0]!,id}));
+  const contract={...grant,unknownCost:'ceiling' as const,models:terms.map(t=>'local/'+t.id),terms,
+    relay:{from:'local/first',to:'local/third'}};
+  const intent={kind:'relay' as const,from:'local/first',served:'actual',nanoUSDPerToken:100};
+  const policy:DispatchHealth={gate,verify:({responseId,route})=>responseId==='request-1'?{
+    route,responseId,proof:'trusted-proof',phase:'before-inference',microUSD:0,tokens:0,event:{kind:'quota',scope:'pool'}}:undefined};
+  return {db,gate,policy,contract,intent,move:()=>{group='changed';}};
+}
+const blocked={result:async()=>({stopReason:'error',errorMessage:'HTTP 402',responseId:'request-1'})};
+
+test('verified empty account skips siblings for main, child and review and can use the approved independent route',async t=>{
+  const {db,gate,policy,contract,intent}=guarded();t.after(()=>db.close());
+  const api=requestDispatch(db,contract,undefined,undefined,policy);
+  await api.call('t1','main',model,()=>blocked);
+  const sibling={...model,id:'second'},third={...model,id:'third'};
+  assert.equal(gate.peek('local/second').state,'held');
+  assert.equal(api.mainAvailable('t1',sibling,'actual',100),false);
+  assert.equal(api.childAvailable('t1',sibling,'actual',100),false);
+  for(const lane of ['main','child','review'] as const)
+    await assert.rejects(api.call('t1',lane,sibling,()=>assert.fail('must not send')),/暂停/);
+  assert.equal(api.accounting().debited.requests,1);
+  assert.equal(api.available('t1',third,intent),true);
+  await api.call('t1','main',third,()=>({result:async()=>({stopReason:'stop',responseModel:'actual',
+    usage:{input:4,cacheRead:0,cacheWrite:0,output:5,totalTokens:9}})}),intent);
+  assert.deepEqual(api.accounting().actual,{requests:2,tokens:9,microUSD:1});
+});
+
+test('text, mismatched proofs, late or positive usage cannot free funds or quarantine a whole pool',async t=>{
+  for(const mode of ['text','mismatch','positive','replayed','aborted']){
+    const {db,gate,policy,contract,intent}=guarded();t.after(()=>db.close());
+    const check=policy.verify!;
+    if(mode==='text')delete policy.verify;
+    if(mode==='mismatch')policy.verify=input=>({...check(input)!,route:'local/other'});
+    const api=requestDispatch(db,contract,undefined,undefined,policy);
+    const abort=new AbortController();
+    if(mode==='replayed'){
+      await api.call('t1','main',model,()=>blocked);
+      gate.reset('local/first','pool');
+    }
+    await api.call('t1','main',model,()=>({result:async()=>{
+      if(mode==='aborted')abort.abort();
+      return {...await blocked.result(),...(mode==='positive'?{usage:{input:4,cacheRead:0,cacheWrite:0,output:5,totalTokens:9}}:{})};
+    }}),undefined,abort.signal);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(gate.peek('local/second').state,'ready',mode);
+    assert.equal(api.remaining('t1'),null,mode);
+    assert.equal(api.available('t1',{...model,id:'third'},intent),false,mode);
+  }
+});
+
+test('waiting cannot change a quota pool or send after a parallel depletion',async t=>{
+  const {db,gate,policy,contract,move}=guarded();t.after(()=>db.close());
+  const api=requestDispatch(db,contract,undefined,undefined,policy);
+  await assert.rejects(api.call('t1','main',model,()=>assert.fail(),undefined,undefined,
+    ()=>gate.begin('local/second').finish({kind:'quota',scope:'pool'})),/暂停/);
+  gate.reset('local/second','pool');
+  await assert.rejects(api.call('t1','main',model,()=>assert.fail(),undefined,undefined,move),/范围/);
+  assert.throws(()=>requestDispatch(db,contract,undefined,undefined,policy),/变更/);
+  assert.equal(api.accounting().debited.requests,0);
+});
+
+test('partial error with a valid token counter is not a zero-cost denial or permission to continue after reopening',async t=>{
+  const {db,contract,policy,intent}=guarded();t.after(()=>db.close());
+  const api=requestDispatch(db,contract,undefined,undefined,policy);
+  await api.call('t1','main',model,()=>({result:async()=>({...await blocked.result(),responseModel:'actual',
+    usage:{totalTokens:10,input:7,output:3,cacheRead:0,cacheWrite:0}})}));
+  await new Promise(resolve=>setImmediate(resolve));
+  const next=requestDispatch(db,contract,undefined,undefined,policy);
+  assert.equal(next.remaining('t1'),null);
+  assert.equal(next.accounting().uncertain.requests,1);
+  const third={...model,id:'third'};
+  assert.equal(next.available('t1',third,intent),false);
+  assert.equal(next.mainAvailable('t1',third,'actual',100),false);
+  await assert.rejects(next.call('t1','review',third,()=>assert.fail()),/核账/);
 });

@@ -13,7 +13,7 @@ export type HealthLevel = 'ok' | 'warn' | 'error' | 'skip';
 export type HealthItem = { id: string; title: string; level: HealthLevel; detail: string; hint: string };
 export type HealthReport = { checkedAt: string; level: HealthLevel; durationMs: number; items: HealthItem[] };
 type DiskSpace = { bavail: number; bsize: number; blocks: number };
-type MagpieStatus = { gateway: string; lastAttemptAt: string | null; lastSuccessAt: string | null; lastError: string | null };
+type MagpieStatus = { directOnly?:boolean; gateway: string; lastAttemptAt: string | null; lastSuccessAt: string | null; lastError: string | null };
 
 export type HealthProbes = {
   now?: () => number;
@@ -109,7 +109,9 @@ function magpieStatusOf(deps: InsightsDeps): MagpieStatus | null {
 
 async function checkMagpie(deps: InsightsDeps, fetcher: typeof fetch, timeoutMs: number, signal: AbortSignal, now: () => number): Promise<HealthItem> {
   const title = 'Magpie 网关';
-  const gateway = (magpieStatusOf(deps)?.gateway ?? process.env.HARNESS_MAGPIE_URL ?? FALLBACK_GATEWAY).trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+  const status=magpieStatusOf(deps);
+  if(status?.directOnly)return {id:'magpie',title,level:'skip',detail:'仅直连模式已关闭网关探测',hint:''};
+  const gateway = (status?.gateway ?? process.env.HARNESS_MAGPIE_URL ?? FALLBACK_GATEWAY).trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
   let url: URL | null = null;
   try { url = new URL(`${gateway}/v1/models`); } catch { /* reported below without echoing the configured value */ }
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
@@ -156,6 +158,7 @@ function checkAutoRoutes(deps: InsightsDeps, now: number, stuckMs: number): Heal
   const catalog = deps.models.list();
   const autos = catalog.filter(m => m.id.startsWith('auto/'));
   const status = magpieStatusOf(deps);
+  if(status?.directOnly)return {id:'auto-routes',title,level:'skip',detail:'仅直连模式不依赖网关路由',hint:''};
   const error = status?.lastError ?? deps.models.lastError?.() ?? null;
   const refreshing = !catalog.length && !error && !!status?.lastAttemptAt && !status.lastSuccessAt
     && now - Date.parse(status.lastAttemptAt) < 30_000;

@@ -12,7 +12,10 @@ import { createEventBus, openChatStore, loadSettings } from './store.ts';
 import { createPlugins } from '../plugins/market.ts';
 import { createChatEngine } from './engine.ts';
 import { sshProjectBinding } from '../execution/ssh-project.ts';
-import { createModelCatalog } from './models.ts';
+import { createModelCatalog, type CreateModelCatalogOptions } from './models.ts';
+import type { DirectKey, DirectPermit } from './direct-route.ts';
+import type { DispatchGrant, DispatchHealth } from './request-dispatch.ts';
+import type { Admission } from './adaptive-capacity.ts';
 import { changeEntry, memoryEntries, memoryExtension, migrateLegacyMemory, readMemoryDraft, undoMemory, writeMemoryDraft } from './memory.ts';
 import { applyImport, scanImportSources } from './memory-import.ts';
 import { restorePublicPreferenceReview } from './memory-files.ts';
@@ -55,23 +58,40 @@ import { createDigestService } from './assistant-digest.ts';
 import { createInsights } from './insights/index.ts';
 import { createSettingsResources } from './settings-resources.ts';
 import { isolatedDesktop } from './isolated.ts';
-import { endpointGate, hostGrant, readDesktopGrant } from './host-boundary.ts';
+import { desktopGrant, endpointGate, hostGrant, readDesktopGrant } from './host-boundary.ts';
 import type { ChatExtension, ChatStore, ChatEngine, Turn } from './types.ts';
 
 /** Build every chat service; the returned object is the context the HTTP layer expects. */
-export async function createChatStack(runtime: string, runBuild?: string) {
+export async function createChatStack(runtime: string, runBuild?: string, observeRoute?: ShadowObserver, routing?:DirectHost) {
   const lock = acquireRuntimeLock(runtime, { exclusive: true });
   let store: ChatStore | undefined;
+  const startup:{rollback?:()=>void}={};
   try {
     store = openChatStore(runtime);
-    return await buildStack(runtime, lock.release, store, runBuild);
+    return await buildStack(runtime, lock.release, store, startup, runBuild, observeRoute, routing);
   } catch (error) {
-    try { store?.db.close(); } finally { lock.release(); }
+    try { startup.rollback?.(); } finally {
+      try { store?.db.close(); } finally { lock.release(); }
+    }
     throw error;
   }
 }
 
-async function buildStack(runtime: string, releaseLock: () => void, store: ChatStore, runBuild?: string) {
+/** Host-only configuration. A saved provider never grants consent to automatic cross-provider use. */
+export type DirectHost={
+  directOnly:boolean;
+  order?:readonly string[];
+  /** Explicit consent for fresh catalog reads. Shadow observation by itself never opts in. */
+  refreshImports?:boolean;
+  attestation?:CreateModelCatalogOptions['attestation'];
+  configure?:(keys:readonly DirectKey[])=>
+    |{mode:'shadow';offers:readonly DirectPermit[];health?:Pick<DispatchHealth['gate'],'available'>}
+    |{mode:'primary';health:DispatchHealth;admission?:Admission;
+      approval:{conversationId:string;project:string;digest:string;grant:DispatchGrant}};
+};
+
+type ShadowObserver = import('./adaptive-host.ts').AdaptiveHost['observe'];
+async function buildStack(runtime: string, releaseLock: () => void, store: ChatStore, startup:{rollback?:()=>void}, runBuild?: string, observeRoute?: ShadowObserver, routing?:DirectHost) {
   const bus = createEventBus({ runtime, db: store.db, origin: id => store.getConversation(id)?.origin });
   await holdUnverifiedReviews(runtime,store);
   await migrateLegacyMemory(runtime, id => store.getConversation(id));
@@ -81,13 +101,33 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
   }
   const settings = loadSettings(runtime, bus);
   const gate = endpointGate();
-  const authority=gate.offline?undefined:readDesktopGrant();
-  const grant = authority ?? hostGrant();
-  const isolated=isolatedDesktop(runtime,store,bus,gate);
-  const models = createModelCatalog({ runtime, bus, gate });
+  const previous=gate.offline?undefined:readDesktopGrant();
+  const initial=previous??hostGrant();
+  const order=[...(routing?.order??[])];
+  const models = createModelCatalog({ runtime, bus, gate, directOnly:routing?.directOnly,
+    attestation:routing?.attestation,
+    ...(order.length>1?{relayPolicy:JSON.stringify({version:1,order})}:{}) });
   // pi's provider clients call the global fetch, so custom-provider chat requests follow the proxy setting too.
   const uninstallProxy = installFetchRouter((url) => models.tools.proxyFor(url),
     gate.offline && process.env.HARNESS_DESKTOP==='1' ? ()=>gate('plugin') : undefined);
+  startup.rollback=()=>{try{models.stop();}finally{uninstallProxy();}};
+  if(routing?.refreshImports&&!gate.offline)await models.prepareDirect(order);
+  const keys=order.flatMap(id=>models.directKey?.(id)??[]);
+  const plan=routing?.configure?.(structuredClone(keys));
+  if(routing?.configure&&(!plan||!['primary','shadow'].includes(plan.mode)))throw Error('直连策略无效');
+  if(plan?.mode==='primary'&&(gate.offline||initial.requestGrant||!plan.health?.gate||
+      !plan.approval.grant.terms.some(t=>t.direct)||
+      plan.approval.grant.terms.some(t=>t.direct?!keys.some(key=>key.id===t.direct!.id):
+        routing?.directOnly||t.provider!=='magpie'||!order.includes(t.id))))
+    throw Error('直连配置与目录、离线状态或已有授权不符');
+  const authority=plan?.mode==='primary'?desktopGrant(JSON.stringify(plan.approval)):previous;
+  const grant=authority??initial;
+  const strategy=plan?.mode==='primary'?
+    {adaptive:{mode:'primary' as const,observe:observeRoute},health:plan.health,admission:plan.admission,
+      turnPolicy:{mode:'primary-only' as const,order}}:
+    observeRoute?{adaptive:{mode:'shadow' as const,observe:observeRoute,
+      ...(plan?.mode==='shadow'?{shadowDirect:structuredClone(plan.offers),shadowHealth:plan.health}:{})}}:{};
+  const isolated=isolatedDesktop(runtime,store,bus,gate);
   // The scheduler needs the engine and the engine's tool list needs the scheduler, so the cron tool binds late.
   let scheduler: ReturnType<typeof createCronScheduler> | null = null;
   const cronExtension: ChatExtension = {
@@ -125,7 +165,7 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
   const canAccessItemProject: Parameters<typeof assembleWorkItemChecks>[2] = project => projects.check(project.path).ok;
   const checks = assembleWorkItemChecks(runtime, store, canAccessItemProject);
   const { readSpecEvidence } = createWorkItems({ db: store.db, canAccessProject: canAccessItemProject, readCheckRun: checks.readCheckRun });
-  const engine = createChatEngine({ interactiveShellApproval: true, runtime, store, bus, models, runBuild, settings: () => settings.get(), extensions, readSpecEvidence, ...grant, checkGrant:authority?.guard, gate, intentPolicy:'versioned',
+  const engine = createChatEngine({ ...strategy, interactiveShellApproval: true, runtime, store, bus, models, runBuild, settings: () => settings.get(), extensions, readSpecEvidence, ...grant, checkGrant:authority?.guard, gate, intentPolicy:'versioned',
     executionBackend: sshProjectBinding(),
     memoryAdapter:knowledge.memoryAdapter, selectKnowledgeLibraries: knowledge.selectLibraries });
   worktrees = createWorktrees(store.db, engine, runtime, () => settings.get().protectedRoots);
