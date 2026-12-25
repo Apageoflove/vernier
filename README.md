@@ -4,6 +4,10 @@ VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里
 
 **[下载 Windows x64 免安装版](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)** · [发布记录](https://github.com/Apageoflove/vernier/releases) · [开发文档](docs/trutina-current-guide.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
 
+**[Windows x64 路由预览版 R6](https://github.com/Apageoflove/vernier/releases/download/v0.1.2-r6-windows/VERNIER-Windows-x64-R6.zip)** · [安装说明与校验值](https://github.com/Apageoflove/vernier/releases/tag/v0.1.2-r6-windows) · [预览版源码](https://github.com/Apageoflove/vernier/tree/bd9779d9ad57e96e49975f32d82495695d5ed4c3)
+
+R6 支持自定义服务商直连。请完整解压至新目录，在设置的模型页添加服务商。默认 Auto 保持原行为，跨服务商自动接力需要单独授权。上方免安装版仍为稳定版。
+
 **[Linux x64 免安装测试版](https://github.com/Apageoflove/vernier/releases/download/v0.1.1-r2-linux/VERNIER-Linux-x64.tar.gz)** · [安装说明、校验值与已知限制](https://github.com/Apageoflove/vernier/releases/tag/v0.1.1-r2-linux) · [R2 用量面板与草稿操作](docs/r2-composer.md)
 
 ![VERNIER 桌面工作台，左侧为项目和会话列表，右侧为当前对话](docs/workbench.png)
