@@ -1,0 +1,50 @@
+name: Stage verified Windows R6 preview
+on:
+  push:
+    branches: [codex/vernier-r6-packaging]
+    paths: [.github/workflows/stage-r6.yml]
+permissions: {}
+jobs:
+  reproduce:
+    # This job is bound to one branch transition. It cannot replace an asset, publish or merge.
+    if: github.repository == 'Apageoflove/vernier' && github.actor == 'Apageoflove' && github.event.before == '933b621720b1505b158763ab9d3063f6783f0cd5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - name: Reproduce the tested archive from public inputs without running the application
+        shell: bash
+        run: |
+          set -euo pipefail
+          download() {
+            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --speed-limit 1024 --speed-time 20 --max-time 100 --retry 1 -o "$1" "$2"
+          }
+          download reproduce.py https://raw.githubusercontent.com/Apageoflove/vernier/933b621720b1505b158763ab9d3063f6783f0cd5/.github/reproduce-r6.py
+          echo 'b39e677d21d3c42e4099324d0d94590de416d7f6c8b00af03a0e8283d77d1052  reproduce.py' | sha256sum -c -
+          download stable.zip https://github.com/Apageoflove/vernier/releases/download/v0.1.0/VERNIER-Windows-x64.zip
+          download source.zip https://codeload.github.com/Apageoflove/vernier/zip/bd9779d9ad57e96e49975f32d82495695d5ed4c3
+          python3 -I -S -B reproduce.py stable.zip source.zip
+      - name: Verify both digests and stage missing files in the pinned draft only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          draft=/repos/Apageoflove/vernier/releases/496942996
+          files=(VERNIER-Windows-x64-R6.zip VERNIER-Windows-x64-R6.zip.sha256)
+          echo '189fcb767647a4b3703a9b958786b51cd981504c62bb32165e6bb4d59fb61f5a  VERNIER-Windows-x64-R6.zip' | sha256sum -c -
+          echo 'e8de7a144d57073554c09672711271f0dd4579f2a4908e66dd69850eec8aedb0  VERNIER-Windows-x64-R6.zip.sha256' | sha256sum -c -
+          for file in "${files[@]}"; do
+            gh api "$draft" > draft.json
+            jq -e '.draft and .prerelease and .tag_name == "v0.1.2-r6-windows" and .target_commitish == "bd9779d9ad57e96e49975f32d82495695d5ed4c3"' draft.json
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            if jq -e --arg name "$file" '.assets[] | select(.name == $name)' draft.json >/dev/null; then
+              jq -e --arg name "$file" --arg digest "$digest" '.assets[] | select(.name == $name) | .digest == $digest and .state == "uploaded"' draft.json
+              continue
+            fi
+            curl -fsS --connect-timeout 10 --max-time 100 --speed-limit 1024 --speed-time 20 \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" "https://uploads.github.com$draft/assets?name=$file" > uploaded.json
+            jq -e --arg name "$file" --arg digest "$digest" '.name == $name and .state == "uploaded" and .digest == $digest' uploaded.json
+          done
