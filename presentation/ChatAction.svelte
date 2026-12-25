@@ -10,7 +10,7 @@
   type Action=Card<'thinking'|'approval'|'question'|'tool'>;
   let {H,b,ctx,direct=false,pending=false,refresh}:{H:Host;b:Action;ctx:Context;direct?:boolean;pending?:boolean;refresh?:()=>void}=$props();
   const statuses={running:'运行中',done:'完成',error:'失败',denied:'已拒绝'};
-  const decisions={allow:'已允许',allow_always:'已允许，本会话不再询问同类操作',deny:'已拒绝',interrupted:'运行已中断，审批已失效',pending:''};
+  const decisions={allow:'已允许',allow_always:'已允许，本会话不再询问同类操作',deny:'已拒绝',interrupted:'审批已失效',pending:''};
   const choices=[['allow','允许','primary'],['allow_always','本会话总是允许',''],['deny','拒绝','danger']] as const;
   const icons:[RegExp,string][]=[[/^(read|view|cat)/,'eye'],[/^(edit|write|apply|patch|multi_?edit)/,'edit'],[/grep|find|search|glob/,'search'],
     [/^ls$|list_?dir/,'folder'],[/todo/,'list'],[/task|agent|spawn/,'bot'],[/web|fetch|http|browser|url/,'globe'],[/memory|skill/,'sparkle']];
@@ -120,7 +120,21 @@
 {:else if b.kind==='approval'}
   <div bind:this={card} class="blk approval" class:pending={decision==='pending'} data-block-id={b.id}>
     <div class="card-head"><ChatIcon {H} name="shield"/><span class="card-title">{decision==='pending'?'需要你的确认':'确认请求'}</span><span class="tool-name">{b.toolName}</span></div>
+    {#if b.context}
+      {@const info=b.context}
+      <div class="approval-scope">{({ask:'手动确认','auto-edit':'自动编辑',full:'减少确认',all:'全部权限'})[info.mode]} · {info.scope}
+        {info.isolation==='one-shot'?' · 单次前台授权':info.isolation==='required'?' · 隔离执行':''}</div>
+      {#if info.command}
+        <details class="approval-command"><summary>查看完整命令与工作目录</summary>
+          <div>{info.project}</div><pre>{info.command}</pre>
+          {#if b.impact?.targets?.length}<div>影响目标　{b.impact.targets.join('、')}</div>{/if}
+        </details>
+      {/if}
+    {/if}
     <div class="approval-summary">{b.summary}</div>
+    {#if decision==='pending' && b.expiresAt}
+      <div class="approval-scope">有效至 {new Date(b.expiresAt).toLocaleString()}</div>
+    {/if}
     {#if b.impact}
       {@const impact=b.impact}
       <div class="approval-impact" class:warn={!!impact.capped||Number(impact.files)>100} title={impact.targets?.join('\n')}>
@@ -133,7 +147,7 @@
           {#if value!=='allow_always'||b.allowAlwaysPrefix}<button class={'btn sm '+cls} type="button" disabled={busy} onclick={()=>decide(value)}>{label}</button>{/if}
         {/each}
       </div>
-    {:else}<div class={'approval-result dec-'+decision}>{decisions[decision]}</div>{/if}
+    {:else}<div class={'approval-result dec-'+decision}>{decision==='interrupted'&&!b.decidedAt?'运行已中断，审批已失效':decisions[decision]}</div>{/if}
   </div>
 {:else}
   {@const open=b.answer===undefined&&!b.cancelled}

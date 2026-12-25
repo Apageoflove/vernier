@@ -13,6 +13,7 @@ import { resolveReadPath, resolveToCwd } from '../../../pi-agent/npm-global/node
 
 export type PermissionVerdict = 'allow' | 'ask' | 'deny';
 export type PermissionInput = {
+  confirmExternalWrites?: boolean;
   tool: string;
   args: unknown;
   mode: PermissionMode;
@@ -133,6 +134,9 @@ export function decide(input: PermissionInput): PermissionDecision {
     if (inGitDir(path) || inGitDir(target.physical)) return { decision: 'ask', reason: '修改 .git 目录（可能被用来执行代码）', category: 'write', path };
     if (tool === 'write' && needsOverwriteApproval(project, target.physical)) return { decision: 'ask', reason: '整文件覆盖前须确认工作区改动', category: 'write', path, destructive: true };
     if (!isWindows && !inLinuxWriteZone(project, target.physical)) return { decision: 'ask', reason: '写入家目录以外的位置', category: 'write', path };
+    if (input.confirmExternalWrites && !isInside(project,target.physical)) {
+      return {decision:'ask',reason:'修改当前项目范围外的文件',category:'write',path};
+    }
     if (modeRank[input.mode] >= modeRank.full) return { decision: 'allow', reason: '完全权限', category: 'write', path };
     if (isInside(project, target.physical)) {
       return input.mode === 'auto-edit'
@@ -723,6 +727,45 @@ export function destructiveCheck(command: string, project: string): DestructiveC
 }
 
 /** An existing tracked file (outside temp directories) that this segment truncates with > or Set-Content/Out-File. */
+/** Approval snapshots include missing destinations, not just tracked files.
+ * This parser only narrows authority. It never grants permission to run a shell. */
+export function approvalTargets(command:string,project:string){
+  const paths=new Set<string>();
+  let dynamic=false;
+  let cwd:string|null=project;
+  const stack:string[]=[];
+  const add=(value?:string)=>{
+    if(value && /^(?:nul|\$null|\/dev\/null)$/iu.test(value))return;
+    if(!value || /[$*?%~\x60()[\]{},]/u.test(value) || !cwd || paths.size>=32){dynamic=true;return;}
+    try{paths.add(resolveToolPath(cwd,value));}catch{dynamic=true;}
+  };
+  for(const part of splitShellSegments(command)){
+    const [raw,...args]=tokenizeShellSegment(part);
+    if(!raw)continue;
+    const name=commandName(raw);
+    const next:string|null|undefined=cwd===null?undefined:changeDirectory(name,args,cwd,stack);
+    if(next!==undefined)cwd=next;
+    for(const m of part.matchAll(/(?:^|[^>])>>?(?![>&])\s*("[^"]+"|'[^']+'|[^\s;|&<>]+)/gu)){
+      add(m[1].replace(/^['"]|['"]$/g,''));
+    }
+    if(!overwriteCmdlets.has(name) && !removeCommands.has(name) && !['add-content','ac','clear-content','new-item'].includes(name))continue;
+    const named=args.findIndex(arg=>/^-(?:path|filepath|literalpath|lp|pspath)(?::|$)/iu.test(arg));
+    if(named>=0){
+      const flag=args[named]!;
+      add(flag.includes(':')?flag.slice(flag.indexOf(':')+1):args[named+1]);
+      continue;
+    }
+    for(let i=0;i<args.length;i++){
+      const arg=args[i]!;
+      if(/^-(?:value|encoding|inputobject|width|delimiter|stream|itemtype)$/iu.test(arg)){i++;continue;}
+      if(arg.startsWith('-'))continue;
+      add(arg);
+      if(!removeCommands.has(name))break;
+    }
+  }
+  return {paths:[...paths],dynamic};
+}
+
 function overwriteTarget(name: string, args: string[], segment: string, cwd: string, project: string): string | null {
   const candidates: string[] = [];
   for (const match of segment.matchAll(/(?:^|[^>&\d=-])\d?>(?![>&])\s*("[^"]+"|'[^']+'|[^\s;|&<>]+)/g)) candidates.push(match[1]!.replace(/^['"]|['"]$/g, ''));

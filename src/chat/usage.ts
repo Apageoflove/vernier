@@ -60,7 +60,7 @@ export type UsageLedger = {
   setCost(id: string, cost: number, currency: string, source: UsageCostSource): StepUsage | null;
   hasResponse(turnId: string, modelId: string, stage: NonNullable<StepUsage['stage']>, responseId: string): boolean;
   periodTokens(since: Date, stage?: StepUsage['stage']): number;
-  steps(conversationId: string): StepUsage[];
+  steps(conversationId: string,turnId?:string): StepUsage[];
   historicalBetween(since: string, until: string): HistoricalUsage[];
   /** The current model supplies the initial window until a response has been recorded. */
   summary(conversationId: string, model?: WindowInfo | null): ConversationUsage;
@@ -71,6 +71,7 @@ export type UsageLedger = {
 };
 
 type Row = {
+  reasoning_tokens: number | null; tokens_reported: number | null;
   response_model: string | null;
   cache_domain: string | null; cache_reported: number;
   stage: NonNullable<StepUsage['stage']>;
@@ -148,6 +149,7 @@ export function usageLedger(db: DatabaseSync, bus?: EventBus): UsageLedger {
     cost, currency, cost_source, context_tokens, context_window, window_known, system_tokens, tools_tokens, stage, response_id, response_model, cache_reported, cache_domain,
     agent_id, channel, reasoning_tokens, tokens_reported) VALUES (?, ?, ?, (SELECT COUNT(*) + 1 FROM usage_steps WHERE turn_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const byId = db.prepare('SELECT * FROM usage_steps WHERE id = ?');
+  const byTurn = db.prepare('SELECT * FROM usage_steps WHERE conversation_id = ? AND turn_id = ? ORDER BY at, rowid');
   const byConversation = db.prepare('SELECT * FROM usage_steps WHERE conversation_id = ? ORDER BY at, rowid');
   const historicalTurns = db.prepare(`SELECT t.id, t.started_at, json_extract(t.json, '$.modelId') AS model_id, ${legacyUsage} AS usage
     FROM turns t WHERE t.conversation_id = ? AND usage IS NOT NULL ORDER BY t.started_at, t.rowid`);
@@ -183,7 +185,7 @@ export function usageLedger(db: DatabaseSync, bus?: EventBus): UsageLedger {
       const at = since.toISOString();
       return Number(period.get(at, stage ?? null, stage ?? null)?.tokens ?? 0) + (stage ? 0 : Number(historicalPeriod.get(at)?.tokens ?? 0));
     },
-    steps: (conversationId) => rows(conversationId).map(toStep),
+    steps: (conversationId,turnId) => (turnId===undefined ? rows(conversationId) : byTurn.all(conversationId,turnId) as unknown as Row[]).map(toStep),
     historicalBetween(since, until) {
       const history = historicalBetween.all(since, until) as unknown as (HistoricalTurn & { conversation_id: string })[];
       return history.map(row => {
@@ -232,6 +234,9 @@ function isCharge(amount: unknown): amount is number {
 function toStep(row: Row): StepUsage {
   const priced = isCharge(row.cost) && typeof row.currency === 'string' && /^[A-Z]{3}$/.test(row.currency);
   return {
+    ...(row.reasoning_tokens == null ? {} : {reasoningTokens:row.reasoning_tokens}),
+    ...(row.tokens_reported == null ? {} : {tokensReported:row.tokens_reported===1}),
+    cacheReported:row.cache_reported===1,
     ...(row.response_model ? { responseModel: row.response_model } : {}),
     stage: row.stage, id: row.id, conversationId: row.conversation_id, turnId: row.turn_id, step: Number(row.step), modelId: row.model_id, at: row.at,
     input: Number(row.input), cacheRead: Number(row.cache_read), cacheWrite: Number(row.cache_write), output: Number(row.output),
@@ -381,8 +386,8 @@ type AssistantMessage = { role?: string; usage?: AssistantUsage; stopReason?: st
 
 type AssistantUsage = {
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number };
-  reasoningTokens?: number; reasoning_tokens?: number; reasoningIncludedInOutput?: boolean;
-  output_tokens_details?: { reasoning_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number };
+  reasoningTokens?: number; reasoning_tokens?: number; reasoning?: number; reasoningIncludedInOutput?: boolean;
+  output_tokens_details?: { reasoning_tokens?: number; thinking_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number; thinking_tokens?: number }; thinking_tokens?: number;
 };
 
 /** Keep real zeroes, reject invalid or unavailable provider measurements. */
@@ -392,10 +397,10 @@ function counter(value: unknown): number | undefined {
 
 /** Read only counters from a gateway event, never the model's reasoning text. */
 export function providerReasoningTokens(raw: unknown): number | undefined {
-  const event = raw as { usage?: AssistantUsage; response?: { usage?: AssistantUsage } } | null;
-  const u = event?.response?.usage ?? event?.usage;
-  return counter(u?.output_tokens_details?.reasoning_tokens ?? u?.completion_tokens_details?.reasoning_tokens ??
-    u?.reasoningTokens ?? u?.reasoning_tokens);
+  const event = raw as { usage?: AssistantUsage; response?: { usage?: AssistantUsage }; message?:{usage?:AssistantUsage} } | null;
+  const u = event?.response?.usage ?? event?.usage ?? event?.message?.usage;
+  return counter(u?.output_tokens_details?.reasoning_tokens ?? u?.output_tokens_details?.thinking_tokens ??
+    u?.completion_tokens_details?.reasoning_tokens ?? u?.completion_tokens_details?.thinking_tokens ?? u?.thinking_tokens ?? u?.reasoningTokens ?? u?.reasoning_tokens ?? u?.reasoning);
 }
 
 export type UsageTracker = { handle(event: unknown): void | false; dispose(): void };

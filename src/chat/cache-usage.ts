@@ -96,8 +96,8 @@ type AnthropicUsage = { input_tokens?: number; cache_read_input_tokens?: number;
 
 type WireUsage = {
   message?: { usage?: AnthropicUsage };
-  usage?: { prompt_tokens?: number; prompt_tokens_details?: { cached_tokens?: number };
-    prompt_cache_hit_tokens?: number; cached_tokens?: number };
+  usage?: AnthropicUsage & { prompt_tokens?: number; prompt_tokens_details?: { cached_tokens?: number };
+    prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?:number; cached_tokens?: number; input_tokens_details?:{cached_tokens?:number} };
   response?: { usage?: { input_tokens?: number; input_tokens_details?: { cached_tokens?: number } } };
 };
 
@@ -108,13 +108,21 @@ export function providerCacheUsage(api: string, raw: unknown): Omit<ProviderCach
   if (!raw || typeof raw !== 'object') return;
   const event = raw as WireUsage;
   const usage = api === 'openai-completions' ? event.usage : undefined;
-  const messages = api === 'anthropic-messages' ? event.message?.usage : undefined;
-  const responses = api === 'openai-responses' ? event.response?.usage : undefined;
+  // Some gateways defer the real counters until message_delta. The ledger
+  // checks them against the final Pi usage before accepting the observation.
+  const messages = api === 'anthropic-messages' ? event.message?.usage ?? event.usage : undefined;
+  const responses = api === 'openai-responses' ? event.response?.usage ?? event.usage : undefined;
   const cacheRead = usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ??
     usage?.cached_tokens ?? responses?.input_tokens_details?.cached_tokens ?? messages?.cache_read_input_tokens;
-  const anthropicInput = typeof messages?.input_tokens === 'number' && typeof messages.cache_read_input_tokens === 'number'
-    ? messages.input_tokens + messages.cache_read_input_tokens + (messages.cache_creation_input_tokens ?? 0) : undefined;
-  const billedInput = usage?.prompt_tokens ?? responses?.input_tokens ?? anthropicInput;
+  const write = messages?.cache_creation_input_tokens ?? 0;
+  const anthropicInput = typeof messages?.input_tokens === 'number' && Number.isSafeInteger(messages.input_tokens) &&
+    messages.input_tokens >= 0 && typeof messages.cache_read_input_tokens === 'number' && Number.isSafeInteger(write) && write >= 0
+    ? messages.input_tokens + messages.cache_read_input_tokens + write : undefined;
+  // A miss count is only meaningful together with the same request's hit count.
+  const hit=usage?.prompt_cache_hit_tokens, miss=usage?.prompt_cache_miss_tokens;
+  const sum=typeof hit==='number' && typeof miss==='number' && Number.isSafeInteger(hit) && hit>=0 &&
+    Number.isSafeInteger(miss) && miss>=0 && hit===cacheRead ? hit+miss : undefined;
+  const billedInput = usage?.prompt_tokens ?? responses?.input_tokens ?? anthropicInput ?? sum;
   if (typeof cacheRead !== 'number' || !Number.isSafeInteger(cacheRead) || cacheRead < 0 ||
       typeof billedInput !== 'number' || !Number.isSafeInteger(billedInput) || billedInput <= 0 || cacheRead > billedInput) return;
   return { cacheRead, billedInput };

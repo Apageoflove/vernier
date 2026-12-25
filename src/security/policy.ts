@@ -8,6 +8,9 @@ import { assertHarnessLocation, isInsidePath, isWindows, pathApi, samePath } fro
 /** Remove common credential patterns before text enters context or persistence. */
 export function redact(text: string): string {
   return text
+    .replace(/\b(Bearer|Basic)\s+[a-zA-Z0-9+._~\/=-]{8,}/gi, '$1 [REDACTED]')
+    .replace(/((?:api[_-]?key|password|secret|token|authorization|cookie)["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2)[^\r\n])*\2/gi,'$1[REDACTED]')
+    .replace(/(--(?:api[_-]?key|password|secret|token)\s+)(?:"[^"]*"|'[^']*'|\S+)/gi,'$1[REDACTED]')
     .replace(
       /\b(api[_-]?key|password|secret|token)\b(\s*[:=]\s*)([^\s,;]+)/gi,
       '$1$2[REDACTED]',

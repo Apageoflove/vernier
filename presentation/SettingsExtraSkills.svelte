@@ -3,7 +3,7 @@
  import {onMount} from 'svelte';
  import type {Extra,Data} from './settings-extra.ts';
  import {message} from './settings-state.ts';
- type Skill={name:string;description:string;enabled:boolean;source:string;category:string;uses30d:number;covered?:string;autoRoute:boolean;triggers:string[]};
+ type Skill={pendingReview?:string;name:string;description:string;enabled:boolean;source:string;category:string;uses30d:number;covered?:string;autoRoute:boolean;triggers:string[]};
  type Catalog={skills:Skill[];budget:{mode:string};routerModel?:string;capabilities?:{label:string;activation:string}[];archived:string[]};
  let {H,flash,dirty}:Extra=$props();
  let catalog=$state.raw<Catalog>(),pending=$state(false),query=$state(''),error=$state(''),name=$state(''),content=$state(''),path=$state(''),pairs=$state(''),bodies=$state<Record<string,string>>({});
@@ -40,8 +40,9 @@
 {#if pairs}<pre>{pairs}</pre>{/if}
 {#each catalog.skills.filter(s=>(s.name+' '+s.description).toLowerCase().includes(query.toLowerCase())) as s (s.name)}
 <div class="skill-row"><details><summary><strong>{s.name}</strong><span class:skill-active={s.enabled}>{s.enabled?'已启用':'已停用'}</span></summary>
+{#if s.pendingReview}<p class="field-hint">复盘证据待核对，已暂停使用。查看原文后可重新启用。</p>{/if}
 <p>{s.description}</p><p>{s.category} · 近 30 天触发 {s.uses30d} 次 {s.covered?' · 系统能力 '+s.covered:''}</p>
-<div class="row wrap"><button class="btn" disabled={pending} onclick={()=>run('update',{name:s.name,enabled:!s.enabled})}>{s.enabled?'停用':'启用'}</button>
+<div class="row wrap"><button class="btn" disabled={pending} onclick={()=>run('update',{name:s.name,enabled:!s.enabled})}>{s.enabled?'停用':s.pendingReview?'复核后启用':'启用'}</button>
 <button class="btn" disabled={pending} onclick={()=>run('update',{name:s.name,autoRoute:!s.autoRoute})}>{s.autoRoute?'关闭自动触发':'开启自动触发'}</button>
 <button class="btn" disabled={pending} onclick={()=>run('view',{name:s.name})}>查看 SKILL.md</button>
 </div>
@@ -49,7 +50,7 @@
 <label>触发词<input class="input" name="words" value={s.triggers.join(', ')}/></label><button class="btn" disabled={pending}>保存触发词</button></form>
 {#if bodies[s.name]}<pre>{bodies[s.name]}</pre>{/if}</details>
 {#if s.source==='runtime'}<button type="button" class="btn xs danger" aria-label={'移入回收站 '+s.name} disabled={pending} onclick={()=>run('delete',{name:s.name})}>移除</button>
-{:else}<button class="btn xs" disabled={pending} onclick={()=>run('update',{name:s.name,enabled:!s.enabled})}>{s.enabled?'停用':'启用'}</button>{/if}
+{:else}<button class="btn xs" disabled={pending} onclick={()=>run('update',{name:s.name,enabled:!s.enabled})}>{s.enabled?'停用':s.pendingReview?'复核后启用':'启用'}</button>{/if}
 </div>
 {/each}</section>
 <section class="set-card"><h3>创建技能</h3><label>名称<input class="input" bind:value={name} oninput={()=>dirty(true)}/></label><label>SKILL.md<textarea class="input" rows="6" bind:value={content} oninput={()=>dirty(true)}></textarea></label><button class="btn primary" disabled={pending} onclick={()=>run('create',{name,content})}>创建</button></section>

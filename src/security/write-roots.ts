@@ -12,10 +12,16 @@
  * The roots come from the startup environment, so a child that rewrites HOME/USERPROFILE/APPDATA for its own
  * tools cannot silently move the allowlist onto the system drive.
  */
-import { dataRoot, isWindows, pathApi } from '../platform.ts';
+import { dataRoot, defaultProtectedRoots, isWindows, pathApi } from '../platform.ts';
 
 /** The system drive on Windows, where the OS, installed programs and user profiles live. */
 export const SYSTEM_DRIVE_ROOT = isWindows ? pathApi.resolve(pathApi.parse(process.env.SystemDrive || 'C:').root) : '/';
+
+// POSIX uses a single tree: treating every descendant of / as the OS drive blocks all edits.
+const readOnlyRoots = isWindows ? [SYSTEM_DRIVE_ROOT] : defaultProtectedRoots();
+function protectedWriteTarget(path: string): boolean {
+  return (!isWindows && path === '/') || readOnlyRoots.some(root => isRootOf(root, path));
+}
 
 const pinnedDataRoot = pathApi.resolve(dataRoot());
 
@@ -74,16 +80,16 @@ function resolveTarget(target: string, project?: string): string | null {
   try { return pathApi.resolve(project ?? process.cwd(), target); } catch { return null; }
 }
 
-/** True when `target` is the system drive itself or lies below it. */
+/** True for the Windows system drive or a protected POSIX system path. */
 export function isSystemDrivePath(target: string, project?: string): boolean {
   const resolved = resolveTarget(target, project);
-  return resolved !== null && isRootOf(SYSTEM_DRIVE_ROOT, resolved);
+  return resolved !== null && protectedWriteTarget(resolved);
 }
 
 /** True when `target` lies inside the write roots; a relative path resolves against `project` (or the cwd). */
 export function insideWriteRoots(target: string, project?: string): boolean {
   const resolved = resolveTarget(target, project);
-  return resolved !== null && writeRoots(project).some((root) => isRootOf(root, resolved));
+  return resolved !== null && !protectedWriteTarget(resolved) && writeRoots(project).some((root) => isRootOf(root, resolved));
 }
 
 export type WriteRootRefusal = { reason: string; path: string; roots: string[] };
@@ -92,7 +98,8 @@ export type WriteRootRefusal = { reason: string; path: string; roots: string[] }
 export function systemDriveWriteRefusal(target: string, project?: string): WriteRootRefusal | null {
   const resolved = resolveTarget(target, project);
   if (resolved === null) return { reason: '写入被拒：路径无法解析', path: String(target), roots: writeRoots(project) };
-  if (!isRootOf(SYSTEM_DRIVE_ROOT, resolved)) return null;
+  if (!protectedWriteTarget(resolved)) return null;
+  if (!isWindows) return { reason: `写入被拒：受保护的系统目录（${resolved}）`, path: resolved, roots: writeRoots(project) };
   return { reason: `写入被拒：${SYSTEM_DRIVE_ROOT} 是系统盘，只读不写（${resolved}）`, path: resolved, roots: writeRoots(project) };
 }
 
@@ -100,17 +107,17 @@ export function systemDriveWriteRefusal(target: string, project?: string): Write
 export function writeRootRefusal(target: string, project?: string): WriteRootRefusal | null {
   const resolved = resolveTarget(target, project);
   if (resolved === null) return { reason: '写入被拒：路径无法解析', path: String(target), roots: writeRoots(project) };
+  const refusal = systemDriveWriteRefusal(resolved, project);
+  if (refusal) return refusal;
   const roots = writeRoots(project);
-  if (isRootOf(SYSTEM_DRIVE_ROOT, resolved)) {
-    return { reason: `写入被拒：${SYSTEM_DRIVE_ROOT} 是系统盘，只读不写（${resolved}）`, path: resolved, roots };
-  }
   if (!roots.some((root) => isRootOf(root, resolved))) {
     return { reason: `写入被拒：不在允许的写入根内（${resolved}）`, path: resolved, roots };
   }
   return null;
 }
 
-/** One line per root for `doctor`, plus the read-only system drive. */
+/** One line per root for `doctor`, plus the platform-specific read-only roots. */
 export function describeWriteRoots(project?: string): string[] {
-  return [...writeRoots(project).map((root) => `可写 ${root}`), `只读 ${SYSTEM_DRIVE_ROOT}`];
+  const writable = writeRoots(project).filter(root => !protectedWriteTarget(root));
+  return [...writable.map(root => `可写 ${root}`), ...readOnlyRoots.map(root => `只读 ${root}`)];
 }

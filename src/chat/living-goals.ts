@@ -1,3 +1,4 @@
+import { numberedQuestions } from './numbered-questions.ts';
 /** User messages are immutable inputs. Tool outputs never become new authority. */
 export type Goal={id:string;source:string;text:string;state:'open'|'done'|'void';proof?:string};
 export type Living={epoch:number;focus?:string;seen:string[];stack:string[];nodes:Goal[];rules:string[];conflicts:string[]};
@@ -8,6 +9,11 @@ export function sideQuestion(s:string){
 type Delta={kind:'rule'|'replace'|'append'|'urgent'|'drop';text:string;target?:string};
 export function changes(s:string):Delta[]{
  if(sideQuestion(s))return [];
+ const questions = numberedQuestions(s);
+ if (questions) return [
+   ...[...questions.items,...questions.extras].map(text => ({ kind: 'append' as const, text })),
+   ...questions.rules.map(text => ({ kind: 'rule' as const, text })),
+ ];
  // Split only outside quotations and code. In particular, an example cannot cancel a user goal.
  const atoms:string[]=[];
  let start=0,close='',escape=false;

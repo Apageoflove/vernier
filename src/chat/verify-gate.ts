@@ -8,10 +8,19 @@ export function claimsChecksPassed(text: string): boolean {
   return /(?:测试|检查|验收)(?:现已|已经|已|全部|均已|均|都已|都)*通过|\b(?:tests?|checks?)\s+(?:have\s+)?(?:all\s+)?passed\b/iu.test(affirmative);
 }
 
-export function claimsCompletion(text: string): boolean {
+export function claimsCompletion(text: string, answeringQuestions = false): boolean {
   const affirmative = text.replace(/(?:尚未|还没|并未|没有|未能|未|待)(?:全部)?(?:完成|做完)|\b(?:not(?: yet)?|never|almost|once|when)\s+(?:done|completed|finished)\b/giu, '');
   if (claimsChecksPassed(affirmative)) return true;
-  return /已(?:经)?完成|完成了|都做完|全部完成|^\s*完成[。！.!\s]*$|\b(?:done|completed|all set|finished)\b/iu.test(affirmative);
+  // A term being defined or listed as a legal status is not a report of execution.
+  // Check independently asserted clauses, so a definition cannot hide a later claim.
+  const clauses=affirmative.split(/[。！？；，,;\n]/u);
+  return clauses.some(clause=>{
+    const value=clause.replace(/(?:枚举(?:值)?|合法状态|状态选项|status values?)\s*[:：]?\s*[`'"]?(?:done|completed)\b/giu,'');
+    if (/已(?:经)?完成|完成了|^\s*完成[！.!\s]*$|\b(?:done|completed|all set|finished)\b/iu.test(value)) return true;
+    if (!/都做完|全部完成/u.test(value)) return false;
+    const definition=answeringQuestions && /[”」』"']的(?:意思|含义|范围|定义|条件)|题(?:中|目).{0,12}(?:指|要求|规定)/u.test(value);
+    return !definition || /本轮|我们?已|任务|代码|交付|部署|测试|验收|执行|修复|修改/u.test(value);
+  });
 }
 
 export function hasExecutionEvidence(blocks: readonly TurnBlock[], checksClaimed = false): boolean {

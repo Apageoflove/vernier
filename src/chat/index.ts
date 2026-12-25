@@ -27,7 +27,7 @@ import { searchExtension } from './search.ts';
 import { publicResearchExtension } from './public-research.ts';
 import { researchService } from './research-service.ts';
 import { createKnowledgeIntegration } from './rag-integration.ts';
-import { reviewExtension } from './review.ts';
+import { holdUnverifiedReviews, reviewExtension } from './review.ts';
 import { listAgentCatalog, subagentExtension } from './subagents.ts';
 import { disciplineExtension } from './discipline.ts';
 import { createCronScheduler, cronTool } from './cron.ts';
@@ -73,6 +73,7 @@ export async function createChatStack(runtime: string, runBuild?: string) {
 
 async function buildStack(runtime: string, releaseLock: () => void, store: ChatStore, runBuild?: string) {
   const bus = createEventBus({ runtime, db: store.db, origin: id => store.getConversation(id)?.origin });
+  await holdUnverifiedReviews(runtime,store);
   await migrateLegacyMemory(runtime, id => store.getConversation(id));
   if (!store.getState('memory:public-preference-review:v1')) {
     await restorePublicPreferenceReview(runtime);
@@ -200,6 +201,15 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
     mausRooms: createMausRooms(store, engine, () => assistantHome(runtime)),
     assistant: createAssistantService({ engine, store, settings, runtime, digest, scheduler }),
     usage: {
+      details(id:string) {
+        if (!store.getConversation(id)) throw Object.assign(new Error('找不到这个对话'),{status:404});
+        const ledger=usageLedger(store.db,bus);
+        const steps=ledger.steps(id);
+        // Only the explicit disclosure loads request data. Never send turn text or tool arguments here.
+        const timings=store.db.prepare("SELECT id,json_extract(json,'$.timing') AS timing FROM turns WHERE conversation_id=?").all(id)
+          .map(row=>({turnId:row.id,timing:typeof row.timing==='string'?JSON.parse(row.timing):null}));
+        return {conversationId:id,steps,timings};
+      },
       summary(id: string) {
         const conversation = store.getConversation(id);
         if (!conversation) throw Object.assign(new Error('找不到这个对话'), { status: 404 });

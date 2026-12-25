@@ -24,6 +24,7 @@ export async function workbench(t, { turns = [], respond, legacy = false } = {})
   assert.ok(env.HARNESS_LOCAL_UI_CHROMIUM && env.HARNESS_PLAYWRIGHT_ROOT);
   const stage = mkdtempSync(join(tmp, 'alignment-ui-'));
   const requests = [], errors = [];
+  let stream;
   const conversations = ['alpha', 'beta'].map(id => ({
     id, title: '会话 ' + id, project: join(stage, id), mode: 'build', origin: 'user', modelId,
     updatedAt: '2026-12-11T00:00:00.000Z',
@@ -51,6 +52,7 @@ export async function workbench(t, { turns = [], respond, legacy = false } = {})
     const request = { method: req.method, path, query: url.search, body };
     requests.push(request);
     if (path === '/api/chat/events') {
+      stream = res;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       return res.write(': ready\n\n');
     }
@@ -108,6 +110,7 @@ export async function workbench(t, { turns = [], respond, legacy = false } = {})
   await page.locator('#chat .loading').waitFor({ state: 'detached' });
   const input = page.getByRole('textbox', { name: '消息输入', exact: true });
   await input.waitFor();
-  return { page, input, requests, sends: () => requests.filter(r => r.path.endsWith('/send')),
+  return { page, input, requests, emit: event => stream.write('data: ' + JSON.stringify(event) + '\n\n'),
+    disconnect: () => stream.end(), sends: () => requests.filter(r => r.path.endsWith('/send')),
     dragFile: join(assets, 'assets', 'favicon-32.png') };
 }

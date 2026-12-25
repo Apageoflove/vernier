@@ -131,6 +131,7 @@
     supervisorHandoff: (id, runId) => post(conv(id, 'supervisor/handoff'), { runId }),
     supervisorRetry: (id, runId, tier) => post(conv(id, 'supervisor/retry'), { runId, tier }),
     usage: id => get(conv(id, 'usage')),
+    usageRequests: id => get(conv(id, 'usage/requests')),
     createConversation: body => post('/api/chat/conversations', body),
     update: (id, patch) => post(conv(id, 'update'), patch),
     remove: id => post(conv(id, 'delete'), {}),

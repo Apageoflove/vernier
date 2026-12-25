@@ -52,7 +52,7 @@ export function skillSettings(runtime:string,store:ChatStore,roots:()=>readonly 
     const prefs = skillPreferences(runtime), skills = allSkills(runtime);
     const counts = path === 'skills' ? usage30d(store) : {};
     if(path==='skills/router') { const model=b.modelId; if(model!==null && (typeof model!=='string' || model.length>300)) throw Error('路由模型无效'); store.setState('chat:skill-router-model',model);return {ok:true}; }
-    if (path === 'skills') return {capabilities:embeddedExpertCapabilities,budget:indexView(runtime,128000).budget,routerModel:store.getState<string>('chat:skill-router-model'),skills:skills.map(s=>({...s,uses30d:counts[s.name] ?? 0,enabled:prefs[s.name]?.enabled !== false,autoRoute:(prefs[s.name]?.autoRoute ?? s.autoRoute) !== false,triggers:prefs[s.name]?.triggers ?? s.triggers,covered: Object.hasOwn(coveredSkills,s.name) ? coveredSkills[s.name] : undefined})),archived:existsSync(archive)?(await readdir(archive)).filter(id=>/^[a-f0-9-]{36}_/.test(id)):[]};
+    if (path === 'skills') return {capabilities:embeddedExpertCapabilities,budget:indexView(runtime,128000).budget,routerModel:store.getState<string>('chat:skill-router-model'),skills:skills.map(s=>({...s,pendingReview:prefs[s.name]?.pendingReview,uses30d:counts[s.name] ?? 0,enabled:prefs[s.name]?.enabled !== false,autoRoute:(prefs[s.name]?.autoRoute ?? s.autoRoute) !== false,triggers:prefs[s.name]?.triggers ?? s.triggers,covered: Object.hasOwn(coveredSkills,s.name) ? coveredSkills[s.name] : undefined})),archived:existsSync(archive)?(await readdir(archive)).filter(id=>/^[a-f0-9-]{36}_/.test(id)):[]};
     if(path==='skills/duplicates') return {pairs:similarSkills(skills)};
     if (path === 'skills/route-preview') return routeSkills(runtime,String(b.text ?? ''),Array.isArray(b.attachments)?b.attachments.map(a=>String(a?.path ?? a?.name ?? a)):[]);
     if (path === 'skills/import') return importSkill(runtime,String(b.path ?? ''),roots());
@@ -75,6 +75,7 @@ export function skillSettings(runtime:string,store:ChatStore,roots:()=>readonly 
       const state = skillPreferences(runtime), p = state[name] ?? {};
       for (const k of ['enabled','autoRoute'] as const) if (k in b) {if(typeof b[k]!=='boolean') throw Error('需要布尔值');p[k]=b[k];}
       if ('triggers' in b) {if(!Array.isArray(b.triggers) || b.triggers.length>64 || b.triggers.some(t=>typeof t!=='string'||!t.trim()||t.length>120)) throw Error('触发词无效');p.triggers=b.triggers;}
+      if(b.enabled===true)delete p.pendingReview;
       state[name]=p;await atomicWrite(join(runtime,'chat','skills-state.json'),JSON.stringify(state));return {ok:true};
     });
     if (path === 'skills/create' || path === 'skills/delete') {

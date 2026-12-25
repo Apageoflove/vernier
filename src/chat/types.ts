@@ -47,7 +47,18 @@ export type ConversationStatusView =
   | { kind: 'idle' | 'running' | 'done' | 'error' }
   | { kind: 'awaiting-approval' | 'awaiting-answer'; decisions: ConversationDecision[] };
 
+export type DeliveryAssessment = {
+  delivered: boolean;
+  verification: 'verified' | 'unverified' | 'failed';
+  blocked: number;
+  reasons: string[];
+};
+
 export type Conversation = {
+  /** Monotonic ordering for independent patch, bootstrap and stream transports. */
+  revision?: number;
+  permissionRevision?: number;
+  assessment?: DeliveryAssessment;
   lastMemoryInjection?: MemoryInjection;
   memoryEnabled?: boolean;
   memoryUsage?: { turnId: string; scopes: string[]; ids: string[]; tokens: number };
@@ -77,15 +88,20 @@ export type Conversation = {
 };
 
 /** Start public views without internal memory receipts or previously computed status. */
-export function publicConversation({ lastMemoryInjection, memoryUsage, statusView, ...view }: Conversation): Conversation {
+export function publicConversation({ lastMemoryInjection, memoryUsage, statusView, assessment, ...view }: Conversation): Conversation {
   return view;
 }
 
 /** One rendered block inside a turn, in arrival order. */
+export type ApprovalContext = {
+  mode: PermissionMode; scope: string; project: string; toolCallId: string;
+  permissionRevision: number; isolation: 'required' | 'one-shot' | 'ordinary';
+  command?: string;
+};
 export type TurnBlock =
   | { kind: "thinking"; id: string; text: string; startedAt: string; endedAt: string | null }
   | { kind: "text"; id: string; text: string }
-  | { kind: "tool"; id: string; name: string; args: unknown; status: "running" | "done" | "error" | "denied";
+  | { kind: "tool"; dispatchedAt?: string; readyAt?: string; id: string; name: string; args: unknown; status: "running" | "done" | "error" | "denied";
       result: string; memorySources?: {id:string; sourceRef:string}[]; startedAt: string; endedAt: string | null; parentToolCallId?: string }
   | { kind: "subagent"; id: string; agentId: string; agentType: string; description: string;
       status: "running" | "completed" | "failed" | "killed"; summary: string; modelId: string | null;
@@ -100,7 +116,7 @@ export type TurnBlock =
       delegation?: DelegationRecord }
   | { kind: "todo"; id: string; items: TodoItem[]; previous?: TodoItem[] }
   | TurnChangeBlock
-  | { kind: "approval"; id: string; approvalId: string; toolName: string; summary: string; allowAlwaysPrefix?: string;
+  | { kind: "approval"; requestedAt?: string; decidedAt?: string; expiresAt?: string; context?: ApprovalContext; id: string; approvalId: string; toolName: string; summary: string; allowAlwaysPrefix?: string;
       decision: "pending" | "allow" | "allow_always" | "deny" | "interrupted";
       /** Estimated reach of a destructive command: files it deletes or overwrites (null when unknown). */
       impact?: ApprovalImpact }
@@ -179,6 +195,7 @@ export type UsageCost = { currency: string; amount: number; estimated: boolean }
 
 /** One model request (assistant message) as recorded by src/chat/usage.ts. Input is the uncached part only. */
 export type StepUsage = {
+  reasoningTokens?: number; tokensReported?: boolean; cacheReported?: boolean;
   stage?: 'main' | 'child' | 'review';
   id: string; conversationId: string; turnId: string; step: number; modelId: string; at: string;
   input: number; cacheRead: number; cacheWrite: number; output: number;
@@ -251,6 +268,15 @@ export type WirePrefixReceipt = {
 };
 
 export type Turn = {
+  timing?: import('./turn-timing.ts').TurnTiming;
+  assessment?: DeliveryAssessment;
+  routedThinking?: ThinkingLevel;
+  resumeRequests?: string[];
+  /** Revisions answered by normal assistant messages. This never grants verification. */
+  answers?: Record<string,number>;
+  /** Elapsed intervals between attempts and explicitly timed host checks. */
+  intervals?: Array<{phase:'paused'|'check';start:string;end:string}>;
+  manualStart?: true;
   /** Last 32 measured main requests. Prefix digests never leave the live session. */
   wirePrefixes?: WirePrefixReceipt[];
   textPoint?: import('./text-checkpoint.ts').TextPoint;
@@ -674,7 +700,7 @@ export interface ChatStore {
   saveConversation(conversation: Conversation): void;
   deleteConversation(id: string): void;
   /** Latest visible terminal results eligible for a status badge, read without loading full turns. */
-  latestVisibleTurnResults(conversationId?: string): ReadonlyMap<string, 'done' | 'error'>;
+  latestVisibleTurnResults(conversationId?: string, assessments?:Map<string,DeliveryAssessment>): ReadonlyMap<string, 'done' | 'error'>;
   listTurns(conversationId: string, includeHidden?: boolean): Turn[];
   getTurn(turnId: string): Turn | null;
   saveTurn(turn: Turn): void;
@@ -853,7 +879,7 @@ export interface ChatEngine {
   messageAction?(id: string, input: Record<string, unknown>): Promise<unknown>;
   listConversations(): Conversation[];
   createConversation(input: { project: string; title?: string; modelId?: string | null; autoRoute?: import('./auto-route.ts').Strategy; permission?: PermissionMode; origin?: string }, afterCommit?: (notify: () => void) => void): Conversation;
-  updateConversation(id: string, patch: Partial<Pick<Conversation, "title" | "pinned" | "archived" | "modelId" | "autoRoute" | "permission" | "thinking" | "unread" | "project" | "memoryEnabled">>): Conversation;
+  updateConversation(id: string, patch: Partial<Pick<Conversation, "title" | "pinned" | "archived" | "modelId" | "autoRoute" | "permission" | "thinking" | "unread" | "project" | "memoryEnabled">> & {expectedRevision?: number}): Conversation;
   deleteConversation(id: string): Promise<void>;
   getConversation(id: string): { conversation: Conversation; turns: Turn[] };
   /**

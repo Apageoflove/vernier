@@ -113,6 +113,12 @@
       <li title={title(launch.event)}>{fields(['触发',label(launch.trigger)],['会话来源',label(launch.sessionOrigin)],['运行 ID',launch.runId],['启动规则版本',launch.ruleVersion])}</li>
       {#if rules}<li title={title(rules.event)}>项目规则 {fields(['名称',rules.entry],['版本',rules.ruleVersion])}</li>{/if}
       <li title={title(result.provenance.journal)}>{fields(['轮次耗时',duration(result.elapsedMs)])}</li>
+      {#if turn?.timing}
+        {@const t=turn.timing}
+        <li>{fields(['审批覆盖',duration(t.approval)],['派发前等待',duration(t.queue)],['脚本启动',duration(t.launch)],
+          ['工具执行',duration(t.tool)],['模型请求',duration(t.model)],['宿主复核',duration(t.check??0)],['未归因',duration(t.unknown)])}
+          {t.partial?' · 部分时间戳缺失':''}</li>
+      {/if}
       <li>{totals?fields(['Tokens',totals.totalTokens],['LLM',duration(totals.llmMs)],['工具',duration(totals.toolMs)??'未记录'],
         ['费用',costs],['未计价步骤',totals.unpricedSteps],['未计价历史轮次',totals.unpricedLegacyTurns]):'用量 未记录'}</li>
     </ul>

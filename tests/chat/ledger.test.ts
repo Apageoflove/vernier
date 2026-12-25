@@ -86,3 +86,132 @@ test('bounded prompt keeps omitted and long requirements accessible within the c
     await assert.rejects(read({id: other.id}), /找不到/);
   } finally { db.close(); }
 });
+
+test('numbered questions share one scope with goals, keep short questions and invalidate only the edited item', async () => {
+  const { advance, begin } = await import('../../src/chat/living-goals.ts');
+  const input = ['背景', '23:38 出发', '规则：', '1. 每次最多两人', '2. 必须带灯',
+    '请回答下列问题：', '1. 几点睡？', '2、过桥明细', '3) 证明最优', '4. 最快者回送呢？',
+    '5. 最慢者改为20分钟呢？', '6. 16分钟够吗？', '7. 规则检查', '格式要求：逐项回答', '不要只给出最终答案'].join('\n');
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec("CREATE TABLE conversations(id TEXT); CREATE TABLE turns(id TEXT,json TEXT,conversation_id TEXT); INSERT INTO turns VALUES('t','{}','c')");
+    const ledger = requirementLedger(db);
+    ledger.capture('c','t','m',input);
+    ledger.capture('c','t','m',input);
+    const rows = visibleRequirements(ledger.list('c'));
+    const state = advance(begin(),'m',input);
+    assert.equal(rows.length,7);
+    assert.deepEqual(state.nodes.map(n=>n.text), rows.map(r=>r.text));
+    assert.ok(state.rules.some(t=>t.includes('不要只给出')));
+    assert.ok(rows[0].quote.includes('23:38'));
+    assert.ok(rows[0].quote.includes('最多两人'));
+    assert.ok(rows[0].quote.includes('逐项回答'));
+    const tool = ledger.tool('c');
+    const updates = rows.map(r=>({id:r.id,status:'completed',evidence:'已回答 '+r.text}));
+    await assert.rejects(tool.execute('bad',{updates:[updates[0],{...updates[1], evidence:''}]},undefined,undefined,{} as never), /证据/);
+    assert.equal(ledger.list('c')[0].status,'open');
+    await tool.execute('batch',{updates},undefined,undefined,{} as never);
+    await tool.execute('again',{updates},undefined,undefined,{} as never);
+    assert.equal(db.prepare('SELECT count(*) n FROM chat_requirement_updates').get()!.n,7);
+    ledger.update('c',{id:rows[1].id,text:'更新过桥明细'},true);
+    assert.deepEqual(ledger.list('c').map(r=>r.id),rows.map(r=>r.id));
+    assert.deepEqual(ledger.list('c').map(r=>r.status),['done','open','done','done','done','done','done']);
+    assert.equal(ledger.list('c')[1].revision,2);
+    assert.throws(()=>ledger.update('c',{id:rows[0].id,status:'accepted',evidence:'self'},false),/状态/);
+  } finally {db.close();}
+});
+
+test('multiline and fenced examples preserve scope, extra work and answer coverage',async()=>{
+  const {numberedQuestions,missingAnswers}=await import('../../src/chat/numbered-questions.ts');
+  const prompt=['回答以下问题','1. 睡觉时间？','  标出日期','2. 改为 20 分钟呢？','另外生成报告','~~~','1. 测试？','2. 样例？','~~~'].join('\n');
+  const parsed=numberedQuestions(prompt)!;
+  assert.equal(parsed.items.length,2);
+  assert.match(parsed.items[0],/日期/);
+  assert.deepEqual(parsed.extras,['另外生成报告']);
+  assert.deepEqual(missingAnswers('1. A\n2. 待补充\n~~~\n3. C\n~~~',[1,2,3]),[2,3]);
+  assert.deepEqual(missingAnswers('## 1. 答案\n**2.** 27 分钟',[1,2]),[]);
+  assert.deepEqual(missingAnswers('1. 证明最优\n2. 几点睡？',[1,2],new Map([[1,'1. 证明最优']])),[1,2]);
+  assert.equal(numberedQuestions('任务要求\n1. 改代码\n2. 跑测试'),undefined);
+});
+
+test('quoted examples, negative constraints and capability questions never create write obligations',async()=>{
+  const {numberedQuestions,actionRequired}=await import('../../src/chat/numbered-questions.ts');
+  const text='请在对话中直接作答。禁止调用任何工具、运行命令、读写文件或另建任务。\n请回答以下问题\n1. 运行结果是多少？\n2. 如何保存到文件？';
+  const parts=numberedQuestions(text)!;
+  assert.deepEqual(parts.extras,[]);
+  assert.ok(parts.rules.some(r=>r.includes('禁止调用')));
+  assert.ok(!parts.items.some(actionRequired));
+  const live='请在对话中直接心算作答。这是纯文字推理题，禁止调用任何工具、运行命令、读写文件或另建任务。给出七条编号答复，每一条都以阿拉伯数字和点开头，保留关键算式。请用简洁的中文，只写每问要求的信息，第 5 问只求过桥耗时。回答前请在心里逐趟核对人员、手电位置和时间，检查所有变体。';
+  for(const punctuation of ['，',',','。','；','：',' ']){
+    const intro=live.replace('题，禁止','题'+punctuation+'禁止');
+    const sample=numberedQuestions(intro+'\n'+capitals)!;
+    assert.deepEqual(sample.extras,[],punctuation);
+    assert.ok(sample.rules.some(r=>r.startsWith('禁止调用')),punctuation);
+  }
+  assert.deepEqual(numberedQuestions(capitals+'\n不要运行命令，但请把结果保存到 out.md。')!.extras,['请把结果保存到 out.md。']);
+  assert.ok(!actionRequired('1. 不要运行测试。'));
+  assert.ok(actionRequired('3. 请把结果保存到 out.md 并核对内容。'));
+  const groups='请回答以下问题\n1. 甲？\n2. 乙？\n还有两个问题\n1. 丙？\n2. 丁？';
+  const {db,ledger,rows}=captureQuestions(groups);
+  try{
+    ledger.recordAnswers('c','t','1. A\n2. B\n第二组\n1. C\n2. D');
+    assert.deepEqual(rows().map(r=>r.status),['done','done','done','done']);
+  }finally{db.close();}
+});
+const capitals='请回答以下问题\n1. 中国的首都是哪里？\n2. 法国的首都是哪里？';
+function captureQuestions(text:string){
+  const db=new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE conversations(id TEXT); CREATE TABLE turns(id TEXT,json TEXT,conversation_id TEXT); INSERT INTO turns VALUES('t','{}','c')");
+  const ledger=requirementLedger(db);
+  ledger.capture('c','t','t',text);
+  ledger.capture('c','t','t',text);
+  return {db,ledger,rows:()=>ledger.list('c')};
+}
+test('indented solution steps cannot stand in for missing top-level answers',async()=>{
+  const {missingAnswers,numberedQuestions}=await import('../../src/chat/numbered-questions.ts');
+  const nested='1. 逐趟明细如下：\n   1. 甲乙过桥\n   2. 甲返回\n   3. 丙丁过桥\n3. 最短 17 分钟。';
+  assert.deepEqual(missingAnswers(nested,[1,2,3]),[2]);
+  assert.deepEqual(missingAnswers('   1. 北京\n   2. 巴黎',[1,2]),[]);
+  const request='请回答以下问题\n1. 如何过桥？\n   1. 去程\n   2. 返程\n2. 时间够吗？';
+  const parts=numberedQuestions(request)!;
+  assert.equal(parts.items.length,2);
+  assert.match(parts.items[0],/返程/);
+});
+test('non-answers, repeated headings and footers cannot discharge a question',()=>{
+  const {db,ledger,rows}=captureQuestions(capitals);
+  try{
+    for(const reply of ['暂未作答。','好的。','稍后补充','法国的首都是哪里？\n\n以上仅供参考。','待补充。\n以上是全部回答。','未作答','会尽快处理。']){
+      ledger.recordAnswers('c','t','1. 北京。\n2. '+reply);
+      assert.deepEqual(rows().map(r=>r.status),['done','open'],reply);
+    }
+    ledger.recordAnswers('c','t','2. 法国的首都是哪里？\n巴黎。');
+    assert.equal(rows()[1].status,'done');
+  }finally{db.close();}
+});
+test('restarted question numbering preserves every group and never reuses the same answer',async()=>{
+  const {changes}=await import('../../src/chat/living-goals.ts');
+  const input=capitals+'\n还有两个问题\n1. 英国的首都是哪里？\n2. 德国的首都是哪里？';
+  const {db,ledger,rows}=captureQuestions(input);
+  try{
+    assert.deepEqual(rows().map(r=>r.question),[1,2,3,4]);
+    assert.deepEqual(changes(input).map(r=>r.text),rows().map(r=>r.text));
+    const answered=ledger.recordAnswers('c','t','1. 北京。\n2. 巴黎。');
+    assert.deepEqual(rows().map(r=>r.status),['done','done','open','open']);
+    ledger.recordAnswers('c','t','3. 伦敦。\n4. 柏林。',answered);
+    assert.ok(rows().every(r=>r.status==='done'));
+  }finally{db.close();}
+});
+test('mixed action items remain open until host evidence, including free-form tails',async()=>{
+  const {changes}=await import('../../src/chat/living-goals.ts');
+  for(const tail of ['3. 请把以上结论保存到 answer.md。','请把结果保存到 answer.md 并核对内容。','请将结果写入 answer.md','把结果保存到 answer.md']){
+    const text=capitals+'\n'+tail;
+    const {db,ledger,rows}=captureQuestions(text);
+    try{
+      assert.equal(rows().length,3,tail);
+      assert.deepEqual(changes(text).map(c=>c.text),rows().map(r=>r.text));
+      ledger.recordAnswers('c','t','1. 北京。\n2. 巴黎。\n3. 好的。');
+      assert.deepEqual(rows().map(r=>r.status),['done','done','open'],tail);
+      await assert.rejects(ledger.tool('c').execute('fake',{id:rows()[2].id,status:'done',evidence:'保存成功'},undefined,undefined,{} as never),/回执/);
+    }finally{db.close();}
+  }
+});

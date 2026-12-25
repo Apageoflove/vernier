@@ -10,6 +10,15 @@ import { tmpRoot, windowsOnly } from '../helpers/platform.ts';
 // Drive letters, junctions and PowerShell syntax; the Linux rules live in permissions-linux.test.ts.
 const test = (name: string, fn: () => void | Promise<void>) => nodeTest(name, { skip: windowsOnly }, fn);
 
+test('approval covers new files, append redirects and unresolved dynamic targets',async()=>{
+  const {approvalTargets}=await import('../../src/chat/permissions.ts');
+  const a=join(project,'out text.txt'),b=join(project,'b.txt');
+  assert.deepEqual(approvalTargets('Set-Content -LiteralPath "out text.txt" -Value hi; echo b >> b.txt',project),{paths:[a,b],dynamic:false});
+  assert.deepEqual(approvalTargets('Add-Content $folder\\x ok',project),{paths:[],dynamic:true});
+  assert.equal(approvalTargets('echo a > "$env:TMP\\x"',project).dynamic,true);
+  assert.equal(approvalTargets('Remove-Item -LiteralPath $target',project).dynamic,true);
+  assert.deepEqual(approvalTargets('Write-Output 42',project),{paths:[],dynamic:false});
+});
 const project = 'E:\\work\\proj';
 const modes: PermissionMode[] = ['ask', 'auto-edit', 'full'];
 const run = (tool: string, args: unknown, mode: PermissionMode, extra: Partial<PermissionInput> = {}) =>

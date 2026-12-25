@@ -1,0 +1,78 @@
+.approval-scope { font-size:12px; color:var(--fg-subtle); margin-block:6px }
+.approval-command { font-size:12px; overflow-wrap:anywhere; margin-block:6px }
+.approval-command summary { cursor:pointer }
+.approval-command pre { white-space:pre-wrap; word-break:break-word; max-height:35vh; overflow:auto; user-select:text }
+
+#compact-info.usage-pop {
+  --soft:color-mix(in srgb,var(--fg) 4.5%,var(--panel));
+  box-sizing:border-box; width:364px; max-width:calc(100vw - 16px);
+  max-height:min(calc(100dvh - 32px),var(--usage-height,740px));
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--border-hover) transparent;
+  padding:15px; border:1px solid var(--border); border-radius:17px; color:var(--fg);
+  background:var(--panel); box-shadow:0 6px 32px #0002,0 2px 6px #00000009;
+  font:13px/1.55 var(--font-sans); font-variant-numeric:tabular-nums; user-select:text; text-align:left;
+}
+.usage-line,.usage-calls summary,.usage-line>span { display:flex; align-items:center; gap:7px }
+.usage-line { justify-content:space-between; min-width:0 }
+.usage-line>span { min-width:0 }
+.usage-body b { font-weight:600; color:var(--fg) }
+.usage-remaining { font-size:18px; line-height:1.35; letter-spacing:-.25px }
+.usage-window,.usage-child,.usage-sum,.usage-legend,.usage-calls,.usage-time,.usage-incomplete { color:var(--fg-subtle) }
+.usage-window { margin-top:10px }
+.usage-window span+span { font-size:12px; font-weight:550; color:var(--fg) }
+.usage-window em { font-style:normal; color:var(--fg-subtle); font-weight:400 }
+.usage-track { margin-top:7px; background:var(--soft); height:6px; border-radius:10px; display:flex; overflow:hidden }
+.usage-track i { background:var(--fg-subtle); border-radius:inherit }
+.usage-track i+i,.usage-track:has(i+i) i { border-radius:0 }
+.usage-cards { margin:20px 0 9px; display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.usage-cards div { background:var(--soft); border-radius:9px; padding:7px 11px; color:var(--fg-subtle) }
+.usage-cards b { display:block; font-size:15px; overflow-wrap:anywhere }
+.usage-sum { padding-inline:10px }
+.usage-switch { display:flex; padding:2px; border-radius:99px; background:var(--soft); margin:15px 0 13px }
+.usage-switch button { flex:1; border:0; background:transparent; color:var(--fg-subtle); font:inherit; font-weight:500; cursor:pointer; padding:4px 0; border-radius:inherit }
+.usage-switch button[aria-pressed=true] { background:var(--panel); color:var(--fg); box-shadow:0 1px 4px #0002 }
+.usage-switch button:hover { color:var(--fg) }
+.usage-total { margin-bottom:12px; color:var(--fg-subtle) }
+.usage-total>b { font-size:15px }
+.usage-total span b { font-size:18px; font-weight:750 }
+.usage-line span>i { display:inline-block; width:7px; height:7px; flex:none; border-radius:2px }
+.usage-body .input-dot { background:#599fe1 }
+.usage-body .output-dot { background:#a689d7 }
+.usage-body .hit-dot { background:#41b499 }
+.usage-body .miss-dot { background:#e77d91 }
+.usage-body .write-dot { background:#d7b34a }
+.usage-parent { margin:7px 0 1px; font-size:14px; font-weight:550 }
+.usage-child { padding-left:16px; line-height:1.62 }
+.usage-output { padding-left:30px }
+.usage-rate { margin-top:7px; font-size:14px }
+.usage-rate svg { color:#c5803d }
+.usage-rate b { color:color-mix(in srgb,#19ae87 64%,var(--fg)) }
+.usage-legend { margin-top:9px; font-size:12px; flex-wrap:wrap }
+.usage-legend>span { gap:5px }
+.usage-calls { margin-top:16px }
+.usage-calls summary,.usage-compression summary { cursor:pointer; list-style:none; padding:4px 0 }
+.usage-calls summary b { font-size:14px; margin-right:auto }
+#compact-info.usage-pop summary::before { display:none }
+.usage-calls summary::after,.usage-compression summary::after { content:""; width:6px; height:6px; transform:rotate(-45deg); border-right:1.5px solid; border-bottom:1.5px solid; margin-right:4px }
+.usage-calls[open] summary::after,.usage-compression[open] summary::after { transform:rotate(45deg) }
+.usage-request { font-size:12px; margin-block:6px; padding:8px; background:var(--soft); border-radius:8px }
+.usage-request b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.usage-request b+span { flex:none }
+.usage-time { margin-top:14px; line-height:1.65 }
+.usage-time span { font-size:12px; color:var(--fg) }
+.usage-compression { margin-top:12px; border-top:1px solid var(--border); padding-top:8px }
+.usage-compression summary { display:flex; justify-content:space-between; align-items:center; font-weight:550 }
+@media(max-width:360px){
+  #compact-info.usage-pop { padding:12px; font-size:12px }
+  .usage-cards b,.usage-remaining { font-size:14px }
+  .usage-legend { font-size:11px }
+}
+
+.clarify-flow { display:flex; flex-direction:column; gap:12px; margin-block:16px }
+.clarify-flow button,.clarify-original { padding:10px 14px; background:var(--surface); border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:112px; overflow:auto; text-align:left }
+.clarify-original { max-width:90%; align-self:flex-end; background:var(--accent); border-bottom-right-radius:4px }
+.clarify-flow button { cursor:pointer; font:inherit; color:var(--fg); border:1px solid transparent }
+.clarify-flow button:hover { border-color:var(--border-hover) }
+.clarify-flow button b { margin-right:12px; font-size:12px; color:var(--fg-subtle) }
+.clarify-flow label.field { margin:0; font-size:15px; font-weight:550 }
+.clarify-flow textarea.input { resize:vertical; width:100%; font:14px/1.65 var(--font-sans); padding:12px }

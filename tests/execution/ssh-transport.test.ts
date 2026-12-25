@@ -226,6 +226,21 @@ test('file I/O is binary-safe, rooted, bounded and transported as data rather th
   assert.doesNotMatch(JSON.stringify(wire.calls), /AP9h|sub\/a/);
 });
 
+test('SSH approval binds a validated version, stale targets never trigger a retry',async()=>{
+  const wire=loopback((q,send,close)=>{
+    send(q.op==='version'?{op:'version',version:'absent'}:{op:'conflict'});
+    close(0);
+  });
+  const ssh=createSystemSshTransport(config,wire);
+  const version=await ssh.version!('report.md');
+  assert.equal(version,'absent');
+  await assert.rejects(ssh.writeFile('report.md','test',version),/版本已变化/);
+  assert.deepEqual(wire.requests.map(q=>q.op),['version','write']);
+  assert.equal(wire.requests[1].expectedVersion,version);
+  await assert.rejects(ssh.version!('../other'));
+  assert.equal(wire.requests.length,2);
+});
+
 test('an interrupted write is never retried, and truncated file frames are not returned as bytes', async () => {
   const wire = loopback((q, send, close) => {
     if (q.op === 'read') send({ op: 'file', data: 'not base64' });
@@ -287,7 +302,7 @@ test('the shipped helper authenticates controls and signals its own group in an 
     },
   };
   /** Run the static remote program with no actual filesystem, shell or network access. */
-  async function run(op: string, cwd = config.remoteWorkdir) {
+  async function run(op: string, cwd = config.remoteWorkdir,expectedVersion?:string) {
     const stdin = new PassThrough(), stdout = new PassThrough();
     const frames: any[] = [];
     let failure = false;
@@ -314,7 +329,7 @@ test('the shipped helper authenticates controls and signals its own group in an 
       },
     }, { timeout: 1000 });
     stdin.write(JSON.stringify({ op, host: config.host, root: config.remoteWorkdir, cwd, command: 'only-once',
-      ...(op === 'read' || op === 'write' ? { path: cwd, data: 'b2s=' } : { jobId }) }) + '\n');
+      ...(['read','write','version'].includes(op) ? { path: cwd, data: 'b2s=', expectedVersion } : { jobId }) }) + '\n');
     if (op !== 'exec') stdin.end();
     await done;
     await new Promise(resolve => setImmediate(resolve));
@@ -325,6 +340,9 @@ test('the shipped helper authenticates controls and signals its own group in an 
       assert.equal((await run(operation, path)).failure, true, operation + ' ' + path);
     }
   }
+  assert.deepEqual(published, []);
+  assert.equal((await run('version','/srv/work/data')).frames[0].version,'absent');
+  assert.equal((await run('write','/srv/work/data','stale')).frames[0].op,'conflict');
   assert.deepEqual(published, []);
   assert.equal((await run('read', '/srv/work/data')).frames[0].data, 'b2s=');
   assert.equal((await run('write', '/srv/work/data')).frames[0].op, 'written');

@@ -2,11 +2,26 @@
 <script lang="ts">
   import {tick} from 'svelte';
   import {message,modelId as currentModel,type Guidance,type Host} from './composer-host.ts';
-  type Mode='draft'|'optimize'|'guidance'|'note';
+  type Mode='clarify'|'draft'|'optimize'|'guidance'|'note';
   let {H,text,apply,focus,noteState,capture}:{H:Host;capture:()=>()=>boolean;text:()=>string;apply:(mode:'draft'|'optimize',value:string)=>void;focus:()=>void;
     noteState:(id:string,available:boolean)=>void}=$props();
   let mode=$state<Mode|null>(null),dialog=$state<HTMLDialogElement>()!;
   let original=$state(''),boundary=$state(''),acceptance=$state(''),assumption=$state(''),preview=$state('');
+  const prompts=[
+    ['目标','谁会使用它？你希望他们能完成什么？','写下期望的结果和使用场景'],
+    ['边界','这次能改哪些地方？有哪些限制？','例如需要保留的数据、时间或预算'],
+    ['验收标准','做完后，你会怎么判断结果符合预期？','给一个能直接核对的例子'],
+    ['待确认','还有哪些问题需要先确认？','写下不确定的地方，避免把猜测当成要求']
+  ];
+  let cursor=$state(0),answers=$state<string[]>([]);
+  function advance(index:number){
+    if(!current(revision) || (index>cursor && !cursor && !original.trim() && !answers[0]?.trim()))return;
+    cursor=index;
+    if(cursor===prompts.length){
+      preview=[original,...prompts.map(([label],i)=>answers[i].trim()?label+'\n'+answers[i].trim():'')].filter(Boolean).join('\n\n');
+    }else preview='';
+    void tick().then(()=>dialog.querySelector<HTMLTextAreaElement>('#clarify-answer')?.focus());
+  }
   let checks=$state<{value:string;checked:boolean}[]>([]);
   let status=$state(''),model=$state(''),suggestion=$state<string|null>(null),proposal=$state(''),usage=$state('');
   let versions=$state<string[]>([]),picked=$state(-1),discarded=$state(0);
@@ -35,6 +50,7 @@
   export function reconcile(){if(matches&&!matches())invalidate();}
   /** Stale dialogs stay readable but may no longer mutate a different draft. */
   export function invalidate(){
+    if(mode==='clarify'){stale=true;status='草稿、附件或会话已变更，请重新打开聊透需求。';}
     if(mode==='draft'||mode==='optimize'){stale=true;status=mode==='draft'?'草稿或会话已变更，请重新打开整理。':'草稿、附件或会话已变更，请重新打开优化。';}
     if(mode==='guidance'&&H.state.currentId!==id)close();
   }
@@ -42,7 +58,7 @@
   function close(keep=true){
     revision++;
     matches=undefined;
-    const privateNote=mode==='note',opener=mode==='draft'||mode==='optimize'?document.getElementById('btn-prompt-'+mode):null;
+    const privateNote=mode==='note',opener=mode==='draft'||mode==='optimize'||mode==='clarify'?document.getElementById('btn-prompt-'+mode):null;
     if(mode==='note'&&id){
       if(keep&&note&&H.state.convs.has(id))notes.set(id,note);else notes.delete(id);
       noteState(id,notes.has(id));
@@ -101,7 +117,8 @@
     if(mode||document.querySelector('dialog[open]'))return;
     id=H.state.currentId;project=H.project();
     if((next==='note'||next==='guidance')&&!id)return;
-    original=next==='draft'||next==='optimize'?text():'';
+    original=next==='draft'||next==='optimize'||next==='clarify'?text():'';
+    cursor=0;answers=prompts.map(()=>'');
     if((next==='draft'||next==='optimize')&&!original.trim()){H.toast('请先在消息框输入任务描述。');focus();return;}
     revision++;status=usage=proposal=model=preview=assumption=boundary=acceptance='';
     feedback='';history=[];versions=[];picked=-1;discarded=0;share=false;
@@ -111,12 +128,13 @@
       .slice(-2).map(t=>'近期目标 · '+(t.userText||'').slice(0,200))].filter(Boolean).join('\n');
     checks=[];busy=stale=truncated=composing=false;guidance=undefined;suggestion=null;
     note=next==='note'&&id?notes.get(id)||'':'';
-    matches=next==='draft'||next==='optimize'?capture():undefined;
+    matches=next==='draft'||next==='optimize'||next==='clarify'?capture():undefined;
     mode=next;
     await tick();
     if(mode!==next)return;
     dialog.showModal();
     if(next==='note')isolate();
+    if(next==='clarify')advance(0);
     if(next==='guidance')void refresh();
   }
   /** Only the host can persist learning preferences and command grant IDs. */
@@ -191,8 +209,8 @@
   /** Validate edited proposals locally and recheck the draft before writing. */
   async function commit(){
     const token=revision;
-    if(busy||!current(token)||mode!=='draft'&&mode!=='optimize')return;
-    const value=mode==='draft'?preview:proposal,kind=mode;
+    if(busy||!current(token)||mode!=='draft'&&mode!=='optimize'&&mode!=='clarify')return;
+    const value=mode==='optimize'?proposal:preview,kind=mode==='optimize'?'optimize':'draft';
     if(!value.trim()||value===original)return;
     if(mode==='optimize'&&suggestion!==proposal){
       busy=true;
@@ -208,10 +226,41 @@
 </script>
 <span use:watch hidden></span>
 {#if mode}
-  <dialog bind:this={dialog} class="modal" class:private-note={mode==='note'} class:prompt-draft-dialog={mode==='draft'||mode==='optimize'}
+  <dialog bind:this={dialog} class="modal" class:private-note={mode==='note'} class:prompt-draft-dialog={mode==='draft'||mode==='optimize'||mode==='clarify'}
     aria-labelledby={mode==='note'?'private-note-title':mode==='guidance'?'project-guidance-title':'prompt-'+mode+'-title'}
     oncancel={event=>{event.preventDefault();if(!composing)close();}}>
-    {#if mode==='draft'}
+    {#if mode==='clarify'}
+      <h2 id="prompt-clarify-title">聊透需求</h2>
+      <div class="clarify-flow">
+        {#if original}<div class="clarify-original">{original}</div>{/if}
+        {#each prompts as [label],i}
+          {#if i<cursor&&answers[i].trim()}
+            <button type="button" disabled={stale} onclick={()=>advance(i)} title="回到这一问修改">
+              <b>{label}</b><span>{answers[i]}</span>
+            </button>
+          {/if}
+        {/each}
+        {#if cursor<prompts.length}
+          <label class="field" for="clarify-answer"><span>{prompts[cursor][1]}</span></label>
+          <textarea class="input" id="clarify-answer" rows="4" maxlength="2000" disabled={stale}
+            placeholder={prompts[cursor][2]} bind:value={answers[cursor]}
+            onkeydown={e=>{if(e.key==='Enter'&&!e.isComposing&&(e.ctrlKey||e.metaKey)){e.preventDefault();advance(cursor+1);}}}></textarea>
+        {:else}
+          <label class="field">草稿预览<textarea class="input" rows="7" readonly value={preview}></textarea></label>
+        {/if}
+      </div>
+      <p role="status" class="field-hint">{status||(cursor===prompts.length?'确认后填回输入框，可继续编辑。':'本地整理 · '+(cursor+1)+' / '+prompts.length+' · Ctrl + Enter 下一步')}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick={()=>close()}>取消</button>
+        {#if cursor>0}<button type="button" class="btn" disabled={stale} onclick={()=>advance(cursor-1)}>上一问</button>{/if}
+        {#if cursor<prompts.length}
+          <button type="button" class="btn primary" disabled={stale||(!cursor&&!original.trim()&&!answers[0]?.trim())}
+            onclick={()=>advance(cursor+1)}>{cursor===prompts.length-1?'预览草稿':answers[cursor]?.trim()?'下一问':'跳过'}</button>
+        {:else}
+          <button type="button" class="btn primary" disabled={stale||!preview||preview===original} onclick={commit}>应用到草稿</button>
+        {/if}
+      </div>
+    {:else if mode==='draft'}
       <h2 id="prompt-draft-title">整理任务描述</h2>
       <label class="field"><span class="field-label">边界</span><textarea rows="2" class="input" placeholder="时间、成本或改动范围" bind:value={boundary} oninput={resetPreview}></textarea></label>
       <label class="field"><span class="field-label">验收标准</span><textarea rows="2" class="input" placeholder="完成后能看到什么，用什么核对" bind:value={acceptance} oninput={resetPreview}></textarea></label>

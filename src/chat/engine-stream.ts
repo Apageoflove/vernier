@@ -207,7 +207,8 @@ export function compactArgs(args: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(input)) {
     const value = key === 'command' && typeof raw === 'string' ? stripShellPrelude(raw) : raw;
-    if (typeof value === 'string') out[key] = value.length > 2000 ? `${redact(value.slice(0, 2000))}…（共 ${value.length} 字符）` : redact(value);
+    if (typeof value === 'string') out[key] = value.length > 2000 ? `${redact(value).slice(0, 2000)}…（共 ${value.length} 字符）` : redact(value);
+    else if (key === 'nodes' && Array.isArray(value)) out[key] = value.slice(0, 8).map(node => compactArgs(node));
     else if (key === 'edits' && Array.isArray(value)) out[key] = value.slice(0, 20).map((e) => compactArgs(e));
     else out[key] = value;
   }

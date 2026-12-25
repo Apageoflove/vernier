@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { catalogCost, estimateTokens, knownWindow, usageLedger, usageTracker } from '../../src/chat/usage.ts';
+import { catalogCost, estimateTokens, knownWindow, providerReasoningTokens, usageLedger, usageTracker } from '../../src/chat/usage.ts';
+import { providerCacheUsage } from '../../src/chat/cache-usage.ts';
 import { createEventBus, loadSettings, openChatStore } from '../../src/chat/store.ts';
 import type { ChatEvent, ModelInfo } from '../../src/chat/types.ts';
 import { tmpRoot } from '../helpers/platform.ts';
@@ -256,4 +257,62 @@ test('old step tables migrate existing requests to main before recording child u
     assert.deepEqual(ledger.steps('c').map(s => [s.step, s.stage]), [[1,'main'],[2,'child']]);
     assert.deepEqual(ledger.summary('c').stages?.map(s => [s.stage,s.tokens]), [['main',6],['child',20]]);
   } finally {store.db.close();}
+});
+
+test('request details expose measured zero and keep absent reasoning unknown',()=>{
+  const store=openChatStore(runtimeDir());
+  try{
+    const ledger=usageLedger(store.db);
+    const step={...base,conversationId:'c',input:10,output:7,cacheRead:0,cacheWrite:0};
+    ledger.record({...step,turnId:'t1',reasoningTokens:0});
+    ledger.record({...step,turnId:'t2',tokensReported:false});
+    const [first]=ledger.steps('c','t1');
+    assert.equal(first.reasoningTokens,0);
+    assert.equal(first.cacheReported,false);
+    assert.equal(ledger.steps('c','t2')[0].reasoningTokens,undefined);
+    assert.equal(ledger.steps('c','t2')[0].tokensReported,false);
+    assert.equal(ledger.steps('other','t1').length,0);
+  }finally{store.db.close();}
+});
+
+test('alternate wire envelopes preserve genuine usage counters and reject inconsistent numbers',()=>{
+  assert.equal(providerReasoningTokens({message:{usage:{thinking_tokens:19}}}),19);
+  assert.equal(providerReasoningTokens({usage:{completion_tokens_details:{thinking_tokens:0}}}),0);
+  assert.equal(providerReasoningTokens({usage:{thinking_tokens:2.5}}),undefined);
+  assert.equal(providerReasoningTokens({usage:{thinking:'private text'}}),undefined);
+  assert.deepEqual(providerCacheUsage('openai-responses',{usage:{input_tokens:16,input_tokens_details:{cached_tokens:4}}}),{cacheRead:4,billedInput:16});
+  assert.deepEqual(providerCacheUsage('openai-completions',{usage:{prompt_cache_hit_tokens:5,prompt_cache_miss_tokens:8}}),{cacheRead:5,billedInput:13});
+  assert.equal(providerCacheUsage('openai-completions',{usage:{prompt_cache_hit_tokens:5,prompt_cache_miss_tokens:-1}}),undefined);
+});
+test('messages stream final usage and Pi counters reconcile with the request view', () => {
+  const usage = { input_tokens: 8717, cache_read_input_tokens: 2432, cache_creation_input_tokens: 0,
+    output_tokens: 6818, output_tokens_details: { thinking_tokens: 6514 } };
+  const event = { type: 'message_delta', usage };
+  const counts = providerCacheUsage('anthropic-messages', event);
+  assert.deepEqual(counts, { cacheRead: 2432, billedInput: 11149 });
+  assert.equal(providerReasoningTokens(event), 6514);
+  assert.equal(providerReasoningTokens({ usage: { reasoning: 4994 } }), 4994);
+  assert.equal(providerReasoningTokens({ usage: { reasoning: 0 } }), 0);
+  assert.equal(providerReasoningTokens({ usage: { reasoning: -1 } }), undefined);
+  assert.equal(providerCacheUsage('anthropic-messages', { usage: { input_tokens: 8717 } }), undefined);
+  assert.equal(providerCacheUsage('anthropic-messages', { usage: { ...usage, input_tokens: -1 } }), undefined);
+  assert.deepEqual(providerCacheUsage('anthropic-messages', { message: { usage: { ...usage, cache_read_input_tokens: 0 } } }),
+    { cacheRead: 0, billedInput: 8717 });
+
+  const store = openChatStore(runtimeDir());
+  try {
+    const ledger = usageLedger(store.db);
+    const tracker = usageTracker({
+      ledger, bus: createEventBus(), conversationId: 'c', turnId: () => 'turn', model: model(),
+      session: { getContextUsage: () => undefined }, lookupCost: null,
+      providerCache: () => counts && { ...counts, domain: null },
+    });
+    tracker.handle({ type: 'message_end', message: { role: 'assistant',
+      usage: { input: 8717, cacheRead: 2432, cacheWrite: 0, output: 6818, reasoning: 6514 } } });
+    tracker.dispose();
+    const [step] = ledger.steps('c');
+    assert.equal(step.cacheReported, true);
+    assert.equal(step.reasoningTokens, 6514);
+    assert.equal(step.output, 6818);
+  } finally { store.db.close(); }
 });

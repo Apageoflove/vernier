@@ -58,7 +58,8 @@ export type ExecutionBackend = {
   /** When present, native file tools must use this backend, never the operator's local mirror. */
   files?: {
     readFile(path: string): Promise<Buffer>;
-    writeFile(path: string, data: string | Uint8Array): Promise<void>;
+    version?(path:string):Promise<string>;
+    writeFile(path: string, data: string | Uint8Array, expectedVersion?:string): Promise<void>;
   };
   /** Stable id, recorded by the F2 run record as `backendId` (for example `local`, `ssh:sandbox-a`). */
   id: string;

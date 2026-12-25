@@ -8,6 +8,7 @@ import { observationReader } from './observation-reader.ts';
 import { applyAttentionWindow } from './attention-window.ts';
 import { ResearchWorkflowError } from './research-workflow.ts';
 import { createToolHooks, type HookTarget } from './engine-tools.ts';
+import { commandPlanTool, type CommandPoint } from './command-plan.ts';
 import { turnVerification } from './verify-gate.ts';
 import { createRetry, resumeText } from './engine-retry.ts';
 import { planTurn, type TurnPolicy } from './turn-plane.ts';
@@ -83,6 +84,8 @@ import { compactionState, enableHardOverflowRecovery } from './compaction-guard.
 import { trackCompaction } from './compaction.ts';
 import { providerCacheUsage, requestCacheDomain, type ProviderCacheUsage } from './cache-usage.ts';
 import { markRuntimeStreamFunction } from '../../../pi-agent/npm-global/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js';
+import { numberedQuestions } from './numbered-questions.ts';
+import { turnTiming } from './turn-timing.ts';
 import { knownWindow, providerReasoningTokens, usageLedger, usageTracker, wirePrefixTracker } from './usage.ts';
 import type { RegisterToolHooks } from './writer-tools.ts';
 import { createWriterSession } from './writer-session.ts';
@@ -281,6 +284,8 @@ export type Run = {
   inEndCheckFollowUp?: boolean;
   segment?: { stop?: string; reply?: string; refused?: boolean; dispatched?: boolean };
   consecutiveToolErrors?: number;
+  completedBeforeResume?: Set<string>;
+  textOnlyQuestions?: boolean;
   unresolvedToolFailures?: Map<string, { name: string; denied: boolean }>;
   /** F2: tool calls in flight, mirrored into the run record so a restart knows what was running. */
   runCalls?: Map<string, ActiveToolCall>;
@@ -374,7 +379,7 @@ export type Live = {
   dispose: () => void;
 };
 
-type Pending = { planItems: Set<string>; conversationId: string; run: Run; blockId: string; resolve: (decision: 'allow' | 'allow_always' | 'deny', shown?: 'interrupted') => void };
+type Pending = { planItems: Set<string>; conversationId: string; run: Run; blockId: string; resolve: (decision: 'allow' | 'allow_always' | 'deny', shown?: 'interrupted' | 'expired' | 'permission') => void };
 
 /** C2: an open `ask_user`. Resolved with the operator's answer, or null when the turn is aborted. */
 type PendingAnswer = { conversationId: string; run: Run; blockId: string; questionId: string; choices?: string[]; resolve: (answer: string | null) => void };
@@ -412,7 +417,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       id = ? OR EXISTS (
         SELECT 1 FROM json_each(turns.json, '$.messages') AS entry
         WHERE CASE WHEN entry.type = 'object' THEN json_extract(entry.value, '$.id') = ? ELSE 0 END
-      )
+      ) OR EXISTS (SELECT 1 FROM json_each(turns.json, '$.resumeRequests') WHERE value = ?)
     ELSE 0 END ORDER BY rowid LIMIT 1`);
   let diskProbe: { at: number; free: number } | undefined;
   let diskWarning: 'warn' | 'error' | null = null;
@@ -680,12 +685,14 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if(next===previous)return;
     if(!initial){
       const rows=requirements.list(run.conversationId);
+      const numbered=numberedQuestions(text);
+      if(numbered)requirements.capture(run.conversationId,run.turn.id,source,text);
       for(const node of next.nodes){
         if(node.state==='void'&&previous.nodes.some(g=>g.id===node.id&&g.state!=='void')){
           const prior=rows.filter(r=>r.turnId===run.turn.id&&r.sourceMessageId===node.source&&!r.kind&&r.text===node.text);
           if(prior.length===1)requirements.update(run.conversationId,{id:prior[0]!.id,status:'dropped-by-user'},true);
         }
-        if(node.source===source)requirements.capture(run.conversationId,run.turn.id,source,node.text);
+        if(!numbered&&node.source===source)requirements.capture(run.conversationId,run.turn.id,source,node.text);
       }
     }
     store.setState(key,next);
@@ -712,7 +719,10 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if(!plan||JSON.stringify([...plan.required].sort())!==JSON.stringify(items.map(r=>r.id).sort()))return;
     // Bind all rows to the current artifact and immutable ledger revisions before updating any.
     const check=independentCheck({...plan,scope:run.turn.id+':'+plan.scope,revision:state.epoch});
-    const result=await check.evaluate(run.assistantText);
+    const start=now();
+    const result=await check.evaluate(run.assistantText).finally(()=>{
+      (run.turn.intervals??=[]).push({phase:'check',start,end:now()});
+    });
     if(!result.receipt||!check.accepts(run.assistantText,result.receipt)||run.controller.signal.aborted||
       goals(run)?.epoch!==state.epoch||JSON.stringify(rows())!==snapshot||runs.get(id)!==run)return;
     store.db.exec('SAVEPOINT verify_delivery');
@@ -732,6 +742,20 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const s=goals(run);
     if(!s)return '';
     const pending=loadSteerQueue(run.conversationId).filter(e=>e.turnId===run.turn.id&&['delivered','queued','requeued'].includes(e.status)).length;
+    // A numbered answer is a delivery, independent verification still requires a receipt.
+    const own = requirements.list(run.conversationId).filter(r => r.turnId === run.turn.id && r.status !== 'dropped-by-user');
+    if (own.some(r=>r.question) && own.every(r=>(r.question || r.action) && !r.specEvidence) && !s.conflicts.length && !pending &&
+        s.seen.length===1 && !run.turn.blocks.some(b=>b.kind==='subagent') &&
+        (own.some(r=>r.action) || !run.turn.blocks.some(b=>b.kind==='change')) &&
+        !options.turnChecks && !own.some(r=>r.status==='blocked')) {
+      const actions=own.filter(r=>r.action);
+      if(actions.some(r=>r.status!=='done'||!(
+        store.getState('human-proof:'+r.id)===JSON.stringify([r.revision,r.updatedAt,r.evidence]) ||
+        store.getState('host-proof:'+r.id)===JSON.stringify([s.epoch,r.revision,r.updatedAt,r.evidence]))))
+        return '尚缺执行任务的匹配回执，请核对文件和操作结果。';
+      const missing=own.filter(row=>!row.action && (row.status!=='done'||run.turn.answers?.[row.id] !== (row.revision??1))).map(row=>row.question);
+      return missing.length?'尚未定位第 '+missing.join('、')+' 问的答复，请按原编号补齐。':'';
+    }
     const active=s.seen.length>1||pending>0||run.turn.blocks.some(b=>b.kind==='subagent'||b.kind==='change');
     if(!active&&!s.conflicts.length&&!s.rules.length)return '';
     const gaps=openRequirements(requirements.list(run.conversationId));
@@ -1017,6 +1041,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     return byConversation;
   }
 
+  function withBlockers(view: Conversation, reasons?: string[], assessment?:Conversation['assessment']): Conversation {
+    if (!reasons?.length) return assessment ? {...view,assessment:{...assessment,blocked:0,reasons:[]}} : view;
+    return {...view, assessment: {blocked:reasons.length, reasons:reasons.slice(0,8).map(s=>redact(s)),
+      delivered:assessment?.delivered??false, verification:assessment?.verification==='failed'?'failed':'unverified'}};
+  }
+
   /** Combine actual live activity with the newest visible persisted result. */
   function projectConversation(view: Conversation, decisions?: ConversationDecision[], result?: 'done' | 'error'): Conversation {
     if (decisions?.length) {
@@ -1024,16 +1054,17 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       return { ...view, statusView: { kind, decisions } };
     }
     const kind = runs.has(view.id) ? 'running' : result === 'error' ? 'error'
-      : view.lastStatus === 'idle' && result === 'done' ? 'done' : 'idle';
+      : !view.assessment?.blocked && view.lastStatus === 'idle' && result === 'done' ? 'done' : 'idle';
     return { ...view, statusView: { kind } };
   }
 
   /** Return the public shape without ever adding the projection to a stored conversation. */
   function conversationView(conversation: Conversation): Conversation {
-    const view = publicConversation(conversation);
+    const assessments=new Map<string,NonNullable<Conversation['assessment']>>();
+    const result=runs.has(conversation.id)?undefined:store.latestVisibleTurnResults(conversation.id,assessments).get(conversation.id);
+    const view = withBlockers(publicConversation(conversation),requirements.blockers(conversation.id).get(conversation.id),assessments.get(conversation.id));
     if (!statusEnabled()) return view;
     const decisions = conversationDecisions(view.id).get(view.id);
-    const result = decisions || runs.has(view.id) ? undefined : store.latestVisibleTurnResults(view.id).get(view.id);
     return projectConversation(view, decisions, result);
   }
 
@@ -1045,6 +1076,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   }
 
   function saveConversation(conversation: Conversation, afterCommit?: (notify: () => void) => void, created?: true) {
+    conversation.revision = (store.getConversation(conversation.id)?.revision ?? 0) + 1;
     store.saveConversation(conversation);
     const notify = () => bus.emit({ type: 'conversation', conversation: conversationView(conversation), ...(created ? { created } : {}) });
     if (afterCommit) afterCommit(notify);
@@ -1438,9 +1470,14 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     run.awaitingAnswer = false;
   }
 
-  function requestApproval(run: Run, toolName: string, summary: string, impact?: ApprovalImpact, allowAlwaysPrefix?: string): Promise<{ decision: 'allow' | 'allow_always' | 'deny'; voided: boolean }> {
+  function requestApproval(run: Run, toolName: string, summary: string, impact?: ApprovalImpact, allowAlwaysPrefix?: string, context?: import('./types.ts').ApprovalContext): Promise<{ decision: 'allow' | 'allow_always' | 'deny'; voided: boolean; expired?: boolean }> {
     const approvalId = randomUUID();
     const blockId = `approval:${approvalId}`;
+    const requestedAt = now();
+    const lifetime = 15 * 60 * 1000;
+    const expiresAt = context ? new Date(Date.parse(requestedAt)+lifetime).toISOString() : undefined;
+    const timer = context ? setTimeout(()=>pending.get(approvalId)?.resolve('deny','expired'),lifetime) : undefined;
+    timer?.unref();
     // An approval belongs to the pending plan as presented to the user. Budget approvals
     // grant tokens and have no dependency on a plan item.
     const planItems = new Set(toolName === 'turn_budget' ? [] : openRequirements(requirements.list(run.conversationId)).map(item => item.id));
@@ -1449,31 +1486,34 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         conversationId: run.conversationId, run, blockId, planItems,
         resolve: (decision, shown) => {
           if (decision === 'allow_always' && !allowAlwaysPrefix) throw new Error('这项操作需要逐次审批');
+          clearTimeout(timer);
           pending.delete(approvalId);
           approvalReceipts.set(approvalId, decision);
           if (approvalReceipts.size > 2048) approvalReceipts.delete(approvalReceipts.keys().next().value!);
           const block = run.sink.get(blockId);
           // S3 (T09): a voided approval keeps `interrupted` on its card, so the reason stays visible and a
           // refusal does not look like the user clicking deny.
-          if (block?.kind === 'approval') run.sink.upsert({ ...block, decision: shown ?? decision });
+          if (block?.kind === 'approval') run.sink.upsert({ ...block, decidedAt:now(), decision: shown ? 'interrupted' : decision,
+            ...(shown === 'expired' ? {summary:'审批已过期，请重新确认。\n'+block.summary} :
+              shown === 'permission' ? {summary:'权限已变化，请重新确认。\n'+block.summary} : {}) });
           run.pendingApprovals = Math.max(0, run.pendingApprovals - 1);
           if (run.pendingApprovals === 0 && run.turn.status === 'running') patchConversation(run.conversationId, { lastStatus: 'running' }, false);
           else if (run.turn.status === 'running') publishConversationStatus(run.conversationId);
           arm(run);
           // F2: the wait is over; the record follows the run back to whatever it is doing now.
           checkpointRun(run, currentRunPhase(run));
-          resolve({ decision, voided: shown === 'interrupted' });
+          resolve({ decision, voided: shown === 'interrupted', expired: shown === 'expired' });
         },
       });
       run.pendingApprovals++;
       arm(run);
-      run.sink.upsert({ kind: 'approval', id: blockId, approvalId, toolName, summary, decision: 'pending', allowAlwaysPrefix, ...(impact ? { impact } : {}) });
+      run.sink.upsert({ kind: 'approval', id: blockId, approvalId, toolName, summary:redact(summary), requestedAt, expiresAt, context, decision: 'pending', allowAlwaysPrefix, ...(impact ? { impact } : {}) });
       if (!pending.has(approvalId)) return;
       // F2: the approval is on the record as soon as it is pending, with the id the operator will act on.
       checkpointRun(run, 'awaiting_approval');
       patchConversation(run.conversationId, { lastStatus: 'awaiting-approval' }, false);
       if (!pending.has(approvalId)) return;
-      bus.emit({ type: 'notification', source: 'chat-turn', level: 'warning', title: '等待审批', body: summary, conversationId: run.conversationId });
+      bus.emit({ type: 'notification', source: 'chat-turn', level: 'warning', title: '等待审批', body: redact(summary), conversationId: run.conversationId });
     });
   }
 
@@ -1883,6 +1923,25 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         if (!active) throw new Error('ask_user 只能在运行中的轮次里调用');
         return await requestAnswer(active, params);
       })];
+    if (options.interactiveShellApproval && !profile && !backend?.files && conversation.origin==='user') {
+      allTools.push(commandPlanTool(shell,()=>{
+        const run=currentRun();
+        if (!run?.manualProject || run.access!=='edit') throw Error('仅限前台项目会话');
+        const revision=run.intent?.revision;
+        const permission=store.getConversation(conversation.id)?.permissionRevision;
+        return ()=>currentRun()===run && !run.controller.signal.aborted && !run.pendingRevision &&
+          run.intent?.revision===revision && run.intent?.kind!=='cancel' &&
+          store.getConversation(conversation.id)?.permissionRevision===permission;
+      },()=>{
+        const run=currentRun()!;
+        const key='command-plan:'+conversation.id+':'+run.turn.id;
+        const scope=createHash('sha256').update(JSON.stringify([run.project,backend?.id,shell,
+          store.getConversation(conversation.id)?.permissionRevision,run.turn.userText,run.turn.messages])).digest('hex');
+        const previous=run.completedBeforeResume ? store.getState<CommandPoint & {scope:string}>(key) : undefined;
+        return {previous:previous?.scope===scope?previous:undefined,
+          save:point=>store.setState(key,{...point,scope})};
+      }));
+    }
     const observations=observationReader(conversation.id,()=>!!currentRun()&&!currentRun()?.pendingRevision);
     if (options.intentPolicy==='versioned') allTools.push(observations.tool);
     const memoryGrant = ctx.memoryHost!;
@@ -1936,7 +1995,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       mergeToken: (toolCallId) => mergeTokens.get(conversation.id),
       // S3: a running shell command registers itself here, so `skipTool` can abandon exactly that call.
       shellControl: {
-        ready: (id) => currentRun()?.skippableTools?.get(id)?.ready?.(),
+        ready: (id) => {
+          const run = currentRun();
+          const block = run?.sink.get('tool:'+id);
+          if (block?.kind==='tool' && !block.readyAt) run?.sink.upsert({...block,readyAt:now()});
+          run?.skippableTools?.get(id)?.ready?.();
+        },
         register: (toolCallId, skip) => {
           const run = currentRun();
           if (!run) return undefined;
@@ -2248,6 +2312,11 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           // Approval requires the last response to finish normally with text of its own.
           run.assistantText = msg.stopReason === 'stop' && !msg.content?.some(part => part.type === 'toolCall') ? textOut : '';
         } else if (textOut) run.assistantText = textOut;
+        if (textOut && msg.stopReason==='stop' && !run.segment && !options.turnChecks &&
+            run.access==='edit' && !run.turn.planReview && numberedQuestions(run.turn.userText) &&
+            !run.turn.blocks.some(b=>b.kind==='subagent')) {
+          run.turn.answers=requirements.recordAnswers(run.conversationId,run.turn.id,textOut,run.turn.answers);
+        }
         if (textOut && (msg.stopReason === 'stop' || msg.stopReason === 'length')) {
           for (const record of run.turn.paragraphCoverage ?? []) {
             observeDelivery(record, textOut);
@@ -2375,6 +2444,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const turn: Turn = {
       id: turnId, conversationId: conversation.id, access, injectionOptOuts: [...injectionSettings(store, conversation.id)], userText: input.text, attachments: input.attachments ?? [],
       modelId: conversation.modelId, status: 'running', blocks: [], usage: null, startedAt: now(), endedAt: null, undone: false,
+      ...(launch?.triggerKind==='manual' && conversation.origin==='user' && !profiled(conversation.id) ? {manualStart:true as const} : {}),
       ...(input.planReview ? { planReview: input.planReview } : {}),
       ...(input.scope ? { scope: input.scope } : {}),
       ...(input.knowledgeSelection ? { knowledgeLibraryIds: input.knowledgeSelection.libraryIds } : {}),
@@ -2582,7 +2652,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       live = await ensureSession(routedSession);
       if(routedSession!==conversation && live.model.id!==routedSession.modelId) throw Error("本轮主模型目录已变化，请重新确认");
       run.live = live;
+      if (input.resume && run.turn.routedThinking && run.turn.modelId === live.model.id && conversation.autoRoute && conversation.autoRoute !== 'manual') {
+        run.autoEffort = run.turn.routedThinking;
+        live.session.setThinkingLevel(thinkingFor(run.autoEffort, live.model, conversation.id));
+      }
       if (run.automatic) {
+        run.turn.routedThinking = routedSession.thinking;
         const plan=run.automatic;
         live.session.setThinkingLevel(thinkingFor(routedSession.thinking,live.model,conversation.id));
         run.sink.upsert({kind:'notice',id:'auto:route',text:'Auto · '+live.model.id+' · '+routedSession.thinking+'  /  '+plan.why+
@@ -2645,12 +2720,16 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       // Only the bounded handback enters the parent, never a distilled profile.
       const eligible=run.automatic ? !drafting && !run.turn.attachments.length :
         launch?.triggerKind === 'manual' && conversation.origin === 'user' && run.access === 'edit' && !profiled(conversation.id);
-      const expertResult=input.resume===undefined && eligible && !mainOnly(run.turn)
+      // An explicit ban applies to internal ledger tools too. Use the host's
+      // answer observer, and restore the original tool registry in finally.
+      run.textOnlyQuestions=numberedQuestions(run.turn.userText)?.rules.some(rule=>
+        /^(?:禁止|不要|不得|不许)(?:调用|使用)(?:任何|一切|所有)?工具(?:[、，,。；;\s]|$)/u.test(rule));
+      const expertResult=!run.textOnlyQuestions && input.resume===undefined && eligible && !mainOnly(run.turn)
         ? await dispatchSubagent(run,live,request,input.attachments??[]) : '';
       gitBefore = await gitStatus(conversation.project);
-      if (run.access === 'read') {
+      if (run.access === 'read' || run.textOnlyQuestions) {
         restoreTools = live.session.getActiveToolNames();
-        live.session.setActiveToolsByName(restoreTools.filter((name) => readOnlyToolNames.includes(name)));
+        live.session.setActiveToolsByName(run.textOnlyQuestions ? [] : restoreTools.filter((name) => readOnlyToolNames.includes(name)));
         registry(conversation.id, live.session);
       }
       let prompt = expertResult ? prefixPrompt(expertResult, prepared.text) : prepared.text;
@@ -3000,7 +3079,10 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       if (blocked || actions.every(i => i.status === 'blocked')) return;
     }
     await refreshShellChanges(run);
+    const checkStart=now();
     const typeCheck = await typeCheckFollowUp(run).catch(() => null);
+    const checkEnd=now();
+    if (checkEnd!==checkStart) (run.turn.intervals??=[]).push({phase:'check',start:checkStart,end:checkEnd});
     if (!healthy()) return;
     if (run.delivery) {
       const verification = run.delivery.verify();
@@ -3021,9 +3103,10 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         return;
       }
     }
-    const claim = /已完成|完成了|都做完|全部完成|\b(done|completed|all set|finished)\b/iu.test(run.assistantText);
+    if (open.length && open.every(item => item.status === 'blocked')) return;
+    const claim = /^(?:已完成|都做完了|全部完成|done|completed|all set|finished)(?:[。.!！\s]|$)/imu.test(run.assistantText.trim());
     // File evidence has already been checked above. A success phrase alone cannot spend another file retry.
-    const ledgerCheck = outstanding(run) || (open.length && claim && !run.delivery ? '仍有未验证的需求。请继续完成，或逐项说明阻塞原因。' : '');
+    const ledgerCheck = outstanding(run) || (open.some(row=>!row.question) && claim && !run.delivery ? '仍有未验证的需求。请继续完成，或逐项说明阻塞原因。' : '');
     const missing = run.turn.paragraphCoverage?.filter(r => !r.uncertainty && !coverageComplete(r));
     const coverageCheck = missing?.length ? missing.map(coverageReport).join('\n') + '\n请按原段号补交这些段落的校对正文。' : '';
     const actionCheck = actions.some(i => run.turn.deferredRequirements?.includes(i.id)) ? '请现在执行用户已要求且可执行的剩余步骤，并用 ledger_update 记录完成证据。遇到实际阻塞时说明原因并停下。' : '';
@@ -3160,6 +3243,20 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       }
     }
     if (run.access === 'edit' && finalStatus === 'done') {
+      if(run.delivery && !options.turnChecks && run.lastStopReason==='stop' && !run.completionBlockReason){
+        const state=goals(run);
+        const actions=requirements.list(run.conversationId).filter(r=>r.turnId===turn.id && r.action &&
+          (r.status==='open'||r.status==='in_progress'));
+        if(state && actions.length && state.epoch===run.projectedEpoch && !state.conflicts.length){
+          const proof=run.delivery.verify();
+          if(!proof.missing.length)for(const action of actions){
+            const receipt=run.delivery.saveReceipt(action,proof.stamp);
+            if(!receipt)continue;
+            const row=requirements.update(run.conversationId,{id:action.id,status:'done',evidence:'文件写入回执 '+receipt},false);
+            store.setState('host-proof:'+row.id,JSON.stringify([state.epoch,row.revision,row.updatedAt,row.evidence]));
+          }
+        }
+      }
       if(options.turnChecks && !run.completionBlockReason && run.lastStopReason==='stop'){
         try { await verifyDelivery(run); }
         catch { run.sink.upsert({kind:'notice',id:'notice:host-check',text:'宿主交付检查失败，保留未核销需求。'}); }
@@ -3222,8 +3319,22 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       b.kind==='subagent'&&!b.hostReceipt&&b.verdict==='PASS'?{...b,verdict:undefined}:b):turn.blocks;
     turn.verification = turnVerification(verifiedBlocks);
     if(debt&&turn.verification.state==='passed')turn.verification.state='unverified';
+    const reasons = requirements.list(run.conversationId)
+      .filter(item=>item.turnId===turn.id && item.status==='blocked')
+      .map(item=>(item.evidence || item.text).slice(0,240));
+    if (reasons.length && finalStatus === 'done') finalStatus = 'incomplete';
+    const state = goals(run);
+    const accepted = state && state.nodes.some(n=>n.state==='done') &&
+      completeGoals(state,run.projectedEpoch ?? 0,0) && !openRequirements(requirements.list(run.conversationId)).length;
+    const passed = finalStatus==='done' && !turn.outcome && (accepted || turn.verification.state==='passed');
+    turn.assessment = {
+      delivered: (!debt && !!run.assistantText.trim()) || turn.blocks.some(b=>b.kind==='change' && !b.change.reverted),
+      verification: turn.verification.state==='failed' ? 'failed' : passed ? 'verified' : 'unverified',
+      blocked:reasons.length, reasons:reasons.slice(0,8).map(value=>redact(value)),
+    };
     turn.status = finalStatus;
     turn.endedAt = now();
+    turn.timing = turnTiming(turn,usageSteps.steps(turn.conversationId,turn.id));
     persist(run);
     if (runs.get(run.conversationId) === run) runs.delete(run.conversationId);
     // F2: the run is over; its record has nothing left to tell a restart.
@@ -3790,7 +3901,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if (conflictingScope.get(requestId, id, Number(!!scope))) throw new Error('请求编号已绑定其他会话的本轮范围');
     const known = recentDispatch.get(id + '\0' + requestId);
     if (known) { sameRequestScope(known.scope, scope); return known.turnId; }
-    const stored = storedDispatchByRequest.get(id, requestId, requestId);
+    const stored = storedDispatchByRequest.get(id, requestId, requestId, requestId);
     if (typeof stored?.id === 'string') {
       sameRequestScope(stored.id === requestId ? stored.scope : undefined, scope);
       return stored.id;
@@ -3865,6 +3976,14 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       requireNoPendingPlan(id);
       if (!input.text.trim() && !input.attachments?.length) throw new Error('消息不能为空');
       if (input.knowledgeLibraryIds !== undefined) knowledgeSelection = selectKnowledge(id, input.knowledgeLibraryIds);
+    }
+    if (conversation.origin === 'user' && !profiled(id) && input.delivery === 'steer' &&
+        !input.attachments?.length && !input.scope && input.knowledgeLibraryIds === undefined &&
+        !input.excludedSkills?.length && !input.coalesce && /^(?:continue|继续|接着做|继续补齐)[。.!！]?$/iu.test(input.text.trim()) && !isBusy(id)) {
+      const last = store.listTurns(id).at(-1);
+      if (last && ['error','aborted','incomplete'].includes(last.status) && !last.planReview) {
+        return resume(id,last.id,undefined,input.requestId);
+      }
     }
     const activeRun=runs.get(id);
     if(options.intentPolicy==='versioned'&&activeRun&&!activeRun.awaitingAnswer&&input.delivery==='steer'&&!input.attachments?.length&&!input.scope){
@@ -4349,7 +4468,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   }
 
   /** Reopen the last errored or interrupted turn and let the model pick up from the session state. */
-  async function resume(id: string, turnId?: string, modelId?: string): Promise<{ turnId: string }> {
+  async function resume(id: string, turnId?: string, modelId?: string, requestId?: string): Promise<{ turnId: string }> {
     requireChatConversation(id);
     await waitNotBusy(id);
     rewind.assertReady(id);
@@ -4376,14 +4495,31 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const reason = coverageReason || errorLabel || (pauseReason?.kind === 'notice' ? pauseReason.text : '') || (turn.status === 'incomplete' ? '上轮仍有未完成的需求' : turn.status === 'aborted' ? '上次运行被中断' : '模型请求失败');
     if (turn.textPoint && !charges && (!modelId || modelId===turn.modelId) &&
         checkedPrefix(turn.textPoint,turn,conversation.project,turn.modelId ?? '')===undefined) throw Error('正文检查点不匹配，未发起请求');
-    turn.blocks = turn.blocks.filter((b) => b.kind !== 'error' && b.id !== 'notice:requirements'
+    if (requestId) (turn.resumeRequests ??= []).push(requestId);
+    delete turn.assessment;
+    delete turn.timing;
+    turn.blocks = turn.blocks.filter((b) => b.kind !== 'error' && b.id !== 'notice:requirements' && b.id !== 'notice:live-goals'
       && !(turn.textPoint && b.id==='notice:truncated-output'));
     if (modelId && modelId !== turn.modelId) turn.blocks.push({ kind: 'notice', id: `notice:fallback:${randomUUID()}`, text: `本轮选择备用模型 ${modelId} 继续` });
     turn.blocks.push({ kind: 'notice', id: `notice:continue:${randomUUID()}`, text: `继续：${reason.slice(0, 200)}` });
     turn.status = 'running';
+    if (turn.endedAt) (turn.intervals??=[]).push({phase:'paused',start:turn.endedAt,end:now()});
     turn.endedAt = null;
     const access = turn.access ?? turnAccess.get(turn.id) ?? 'read';
     const run = createRun(id, conversation.project, turn, access);
+    run.manualProject = !!turn.manualStart && conversation.origin==='user' && !profiled(id);
+    // A resumed model can paraphrase an earlier command. Check the effect class,
+    // not a truncated, redacted command string from the transcript.
+    run.completedBeforeResume=new Set(turn.blocks.filter(b=>b.kind==='tool'&&b.status==='done')
+      .map(b=>b.kind==='tool'?b.name:''));
+    const graph=store.getState<CommandPoint>('command-plan:'+id+':'+turn.id);
+    if(Array.isArray(graph?.steps)){
+      const done=graph.steps.filter(s=>s.state==='succeeded').map(s=>s.id);
+      const uncertain=graph.steps.filter(s=>s.state==='started').map(s=>s.id);
+      if(uncertain.length)run.completedBeforeResume.add('run_commands');
+      turn.blocks.push({kind:'notice',id:'notice:command-recovery',text:
+        '命令组已完成 '+(done.join('、')||'无')+'，结果待核对 '+(uncertain.join('、')||'无')+'。相同计划将复用成功回执，结果不明的命令不会自动重放。'});
+    }
     if (turn.usage) {
       if (!turn.legacyMainUsage && !usageSteps.steps(id).some(s => s.turnId === turn.id && s.stage === 'main')) turn.legacyMainUsage = { ...turn.usage };
       run.usage = { ...turn.usage };
@@ -4394,7 +4530,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     bus.emit({ type: 'turn', turn: structuredClone(turn) });
     patchConversation(id, { lastStatus: 'running' });
     checkpointRun(run, 'streaming');
-    void execute(run, resumeModel ? { ...conversation, modelId: resumeModel } : conversation, { text: turn.userText, resume: resumeText(reason) });
+    void execute(run, resumeModel ? { ...conversation, modelId: resumeModel } : conversation, { text: turn.userText, resume: resumeText(reason)+(run.completedBeforeResume.size?'\n已执行的工具：'+[...run.completedBeforeResume].join('、')+'。先核对已有回执，仅接续未完成的步骤。':'') });
     return { turnId: turn.id };
   }
 
@@ -4561,10 +4697,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       };
     },
     listConversations() {
-      const views = store.listConversations().map(publicConversation);
+      const blocked = requirements.blockers();
+      const assessments=new Map<string,NonNullable<Conversation['assessment']>>();
+      const results=store.latestVisibleTurnResults(undefined,assessments);
+      const views = store.listConversations().map(c=>withBlockers(publicConversation(c),blocked.get(c.id),runs.has(c.id)?undefined:assessments.get(c.id)));
       if (!statusEnabled()) return views;
       const decisions = conversationDecisions();
-      const results = store.latestVisibleTurnResults();
       return views.map(view => projectConversation(view, decisions.get(view.id), results.get(view.id)));
     },
     extensionContext(conversationId, turnId) {
@@ -4597,6 +4735,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     },
     updateConversation(id, patch) {
       const current = requireConversation(id);
+      if (patch.expectedRevision !== undefined && patch.expectedRevision !== (current.revision ?? 0)) {
+        throw Object.assign(new Error('会话版本已更新，请核对后重试'),{status:409});
+      }
       const next: Conversation = { ...current };
       if (typeof patch.title === 'string' && patch.title.trim()) next.title = patch.title.trim().slice(0, 120);
       if (typeof patch.memoryEnabled === 'boolean') next.memoryEnabled = patch.memoryEnabled;
@@ -4612,8 +4753,16 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       if (patch.permission === 'ask' || patch.permission === 'auto-edit' || patch.permission === 'full' || patch.permission === 'all') next.permission = patch.permission;
       if (patch.thinking && (THINKING_LEVELS as readonly string[]).includes(patch.thinking)) next.thinking = patch.thinking;
       if (typeof patch.project === 'string' && pathKey(normalizeProject(patch.project, options.settings().protectedRoots, runtime)) !== pathKey(current.project)) throw new Error('更换项目请导入会话文字副本，旧授权仅适用于原项目');
+      const permissionChanged = next.permission !== current.permission;
+      if (permissionChanged) next.permissionRevision = (current.permissionRevision ?? 0)+1;
       next.updatedAt = now();
       saveConversation(next);
+      if (permissionChanged && options.interactiveShellApproval) {
+        for (const entry of [...pending.values()]) {
+          const card = entry.run.sink.get(entry.blockId);
+          if (entry.conversationId === id && card?.kind==='approval' && card.context) entry.resolve('deny','permission');
+        }
+      }
       const live = lives.get(id);
       if (live && next.thinking !== current.thinking) {
         try { live.session.setThinkingLevel(thinkingFor(next.thinking, live.model, id)); } catch { /* applied on next session */ }
@@ -4622,7 +4771,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         // A preference change applies to future turns. Replaying an in-flight paid summary would reuse its debit.
         if (!charges) summarySwitch.get(id)?.(models.pick(next.modelId,options.settings().defaultModelId));
       } else if (live && !runs.has(id) && (next.modelId !== current.modelId || next.project !== current.project || next.permission !== current.permission)) release(id);
-      return conversationView(next);
+      return conversationView(requireConversation(id));
     },
 
     async deleteConversation(id) {
@@ -4789,6 +4938,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           }
         }
       }
+      if (method !== 'GET') publishConversationStatus(id);
       return visibleRequirements(requirements.list(id));
     },
     send,
@@ -4903,6 +5053,11 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           throw new Error('这项审批已被新的补充说明作废，操作不会执行');
         }
         throw new Error('审批不存在或已处理');
+      }
+      const card = entry.run.sink.get(entry.blockId);
+      if (card?.kind === 'approval' && card.expiresAt && Date.parse(card.expiresAt) <= Date.now()) {
+        entry.resolve('deny','expired');
+        throw new Error('审批已过期，请重新核对操作');
       }
       // A3: the operator may attach a one-time merge token to this approval; it is only kept for an allowed answer.
       if (decision === 'deny' || !token) mergeTokens.delete(entry.conversationId);

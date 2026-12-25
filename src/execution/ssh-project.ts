@@ -31,7 +31,8 @@ export function sshProjectBinding(env: NodeJS.ProcessEnv = process.env,
     ...sandbox,
     files: {
       async readFile(path){ return transport.readFile(remote(path)); },
-      async writeFile(path,data){ await transport.writeFile(remote(path),data); },
+      ...(transport.version ? {version:async(path:string)=>transport.version!(remote(path))} : {}),
+      async writeFile(path,data,expectedVersion){ await transport.writeFile(remote(path),data,expectedVersion); },
     },
     async exec(command,cwd,opts) {
       if (opts.shell==='powershell') throw Error('SSH 隔离目录只支持 Bash');

@@ -106,7 +106,7 @@ export function allSkills(runtime: string, options?: SkillsOptions): SkillInfo[]
   return out;
 }
 
-export type SkillPreferences = Record<string, {enabled?: boolean; autoRoute?: boolean; triggers?: string[]}>;
+export type SkillPreferences = Record<string, {enabled?: boolean; autoRoute?: boolean; triggers?: string[]; pendingReview?:string}>;
 export function skillPreferences(runtime: string): SkillPreferences {
   const file = join(runtime, 'chat', 'skills-state.json');
   return existsSync(file) ? Object.assign(Object.create(null), JSON.parse(readFileSync(file, 'utf8'))) : Object.create(null);

@@ -192,9 +192,14 @@
     const enhanced = enhancedStatuses(S.settings);
     const view = enhanced ? c.statusView : null;
     const paused = active && H.stopLabel?.(S.turns?.at(-1))==='已暂停';
-    const status = paused ? 'paused' : view?.kind ?? (Object.hasOwn(STATUS, c.lastStatus) ? c.lastStatus : 'idle');
+    const blocked = c.assessment?.blocked && !['running','awaiting-answer','awaiting-approval','error'].includes(view?.kind ?? c.lastStatus);
+    const status = blocked ? 'blocked' : paused ? 'paused' : view?.kind ?? (Object.hasOwn(STATUS, c.lastStatus) ? c.lastStatus : 'idle');
     const dualDecision = status === 'awaiting-answer' && view?.decisions?.some(decision => decision.kind === 'approval');
-    const statusLabel = paused ? '已暂停' : dualDecision ? '等你决定 · 待审批、待回答' : (enhanced ? VIEW_STATUS : STATUS)[status];
+    const delivery = c.assessment && ['idle','done'].includes(status)
+      ? c.assessment.verification === 'failed' ? '验收失败' : c.assessment.verification === 'verified' ? '已核验'
+        : c.assessment.delivered ? '已回答 · 未独立核验' : '未交付 · 未验收'
+      : '';
+    const statusLabel = delivery || (blocked ? '受阻 ' + c.assessment.blocked + ' 项' : paused ? '已暂停' : dualDecision ? '等你决定 · 待审批、待回答' : (enhanced ? VIEW_STATUS : STATUS)[status]);
     const marker = statusLabel ? status : active ? 'current' : null;
     const el = h('div', {
       class: 'conv' + (active ? ' active' : '') + (c.unread && !active ? ' unread' : '') + (c.archived ? ' is-archived' : ''),
@@ -208,7 +213,7 @@
       h('span', { class: 'conv-dot st-' + status, 'aria-hidden': 'true' }),
       h('span', { class: 'conv-title', text: display }),
       showProject && c.project ? h('span', { class: 'conv-project', text: fmt.base(c.project) }) : null,
-      marker ? h('span', { class: 'conv-status st-' + marker, text: statusLabel || '当前' }) : null,
+      marker ? h('span', { class: 'conv-status st-' + marker, title:blocked ? c.assessment.reasons.join('\n') : null, text: statusLabel || '当前' }) : null,
       tag ? h('span', { class: 'conv-tag', text: tag }) : null,
       h('span', { class: 'conv-time', text: fmt.rel(c.updatedAt) }),
       more);
