@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   verify:
     # Audit only the pinned public release on a single branch transition.
-    if: github.repository == 'Apageoflove/vernier' && github.actor == 'Apageoflove' && github.event.before == '191c4e1f70d304ab3f55c923f927c25ea3758c16'
+    if: github.repository == 'Apageoflove/vernier' && github.actor == 'Apageoflove' && github.event.before == '275f1fae7a170c7869ffaddfb3b8037f4c63d1f6'
     strategy:
       fail-fast: false
       matrix:
@@ -22,9 +22,8 @@ jobs:
           curl -fsSL --proto '=https' --proto-redir '=https' --speed-time 20 --speed-limit 1024 --max-time 90 --retry 1 \
             https://codeload.github.com/Apageoflove/vernier/zip/bd9779d9ad57e96e49975f32d82495695d5ed4c3 -o source.zip
           echo '08c3c01080c42d9ee99277b7ce086281cc67810b9f212bb55c49f802bcf7b2c9  source.zip' | sha256sum -c -
-          unzip -q source.zip
+          python -I -S -B -m zipfile -e source.zip .
       - name: Check anonymous downloads, SHA-256, all member hashes and CRCs
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -34,8 +33,9 @@ jobs:
           done
           echo 'e8de7a144d57073554c09672711271f0dd4579f2a4908e66dd69850eec8aedb0  VERNIER-Windows-x64-R6.zip.sha256' | sha256sum -c -
           sha256sum -c VERNIER-Windows-x64-R6.zip.sha256
-          python3 -I -S -B - <<'PY'
+          python -I -S -B - <<'PY'
           import hashlib, json, zipfile
+          from pathlib import Path
           with zipfile.ZipFile("VERNIER-Windows-x64-R6.zip") as z:
               hashes = {}
               for info in z.infolist():
@@ -45,6 +45,16 @@ jobs:
               data = json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
               assert len(hashes) == 12491
               assert hashlib.sha256(data).hexdigest() == "ad487fffb834174d6aa459b6d67e0f50433c45456f25ca87047da4edf52a0d9e"
+              # The source tree expects its version-matched Pi SDK in a sibling folder.
+              prefix = "VERNIER/resources/backend/pi-agent/"
+              for member in z.namelist():
+                  if member.startswith(prefix):
+                      relative = Path(member[len(prefix):])
+                      assert not relative.anchor and ".." not in relative.parts
+                      path = Path("pi-agent") / relative
+                      path.parent.mkdir(parents=True, exist_ok=True)
+                      with path.open("xb") as output:
+                          output.write(z.read(member))
               print("Verified all", len(hashes), "public files against the Windows build")
           PY
       - name: Run platform checks in new temporary fixtures with no provider credentials
