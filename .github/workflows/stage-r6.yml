@@ -1,0 +1,101 @@
+name: Verify the published Windows R6 preview
+on:
+  push:
+    branches: [codex/vernier-r6-packaging]
+    paths: [.github/workflows/stage-r6.yml]
+permissions: {}
+jobs:
+  verify:
+    # Audit only the pinned public release on a single branch transition.
+    if: github.repository == 'Apageoflove/vernier' && github.actor == 'Apageoflove' && github.event.before == '275f1fae7a170c7869ffaddfb3b8037f4c63d1f6'
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the public source by commit and validate the complete archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' --proto-redir '=https' --speed-time 20 --speed-limit 1024 --max-time 90 --retry 1 \
+            https://codeload.github.com/Apageoflove/vernier/zip/bd9779d9ad57e96e49975f32d82495695d5ed4c3 -o source.zip
+          echo '08c3c01080c42d9ee99277b7ce086281cc67810b9f212bb55c49f802bcf7b2c9  source.zip' | sha256sum -c -
+          python -I -S -B -m zipfile -e source.zip .
+      - name: Check anonymous downloads, SHA-256, all member hashes and CRCs
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=https://github.com/Apageoflove/vernier/releases/download/v0.1.2-r6-windows
+          for file in VERNIER-Windows-x64-R6.zip{,.sha256}; do
+            curl -fsSL --proto '=https' --proto-redir '=https' --speed-time 20 --speed-limit 1024 --max-time 120 --retry 1 "$url/$file" -o "$file"
+          done
+          echo 'e8de7a144d57073554c09672711271f0dd4579f2a4908e66dd69850eec8aedb0  VERNIER-Windows-x64-R6.zip.sha256' | sha256sum -c -
+          sha256sum -c VERNIER-Windows-x64-R6.zip.sha256
+          python -I -S -B - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("VERNIER-Windows-x64-R6.zip") as z:
+              hashes = {}
+              for info in z.infolist():
+                  name = info.filename.removeprefix("VERNIER/")
+                  assert name != info.filename and name not in hashes
+                  hashes[name] = hashlib.sha256(z.read(info)).hexdigest()
+              data = json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
+              assert len(hashes) == 12491
+              assert hashlib.sha256(data).hexdigest() == "ad487fffb834174d6aa459b6d67e0f50433c45456f25ca87047da4edf52a0d9e"
+              # The source tree expects its version-matched Pi SDK in a sibling folder.
+              prefix = "VERNIER/resources/backend/pi-agent/"
+              for member in z.namelist():
+                  if member.startswith(prefix):
+                      relative = Path(member[len(prefix):])
+                      assert not relative.anchor and ".." not in relative.parts
+                      path = Path("pi-agent") / relative
+                      path.parent.mkdir(parents=True, exist_ok=True)
+                      with path.open("xb") as output:
+                          output.write(z.read(member))
+              print("Verified all", len(hashes), "public files against the Windows build")
+          PY
+      - name: Run platform checks in new temporary fixtures with no provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd vernier-bd9779d9ad57e96e49975f32d82495695d5ed4c3
+          python -I -S -B -u - <<'PY'
+          import os, re, shutil, subprocess, tempfile
+          from pathlib import Path
+          win = os.name == "nt"
+          bins = list((Path(os.environ["RUNNER_TOOL_CACHE"]) / "node").glob("24.*/x64/" + ("node.exe" if win else "bin/node")))
+          node = str(bins[0]) if bins else shutil.which("node")
+          version = subprocess.check_output([node, "-v"], text=True).strip()
+          print("Node", version)
+          assert int(version[1:].split(".")[0]) >= 24
+          root = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"])).resolve()
+          env = dict(os.environ, HARNESS_DATA_ROOT=str(root), HARNESS_TEST_TMP=str(root / "tmp"),
+                     HARNESS_MAGPIE_URL="http://127.0.0.1:1", HARNESS_TRUTINA_OFFLINE="1")
+          def run(count, *args):
+              p = subprocess.run([node, "--test", "--test-reporter=tap", "--test-timeout=18000", *args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=55)
+              output = p.stdout.decode("utf-8", "replace").replace("\r", "")
+              print(output)
+              p.check_returncode()
+              assert f"# pass {count}\n" in output and "# skipped 0\n" in output
+          if win:
+              # The repository fixtures pin one workstation path. Relocate only this
+              # literal in a scratch copy, retaining all space checks and assertions.
+              scratch = root / "recovery"
+              scratch.mkdir()
+              print("Fixture location changed for hosted Windows only. Free bytes:", shutil.disk_usage(scratch).free)
+              target = Path("scripts/snapshot-recovery.test.mjs")
+              old = re.search(rb"const workspace='([^']+)'", target.read_bytes()).group(1)
+              for path in (target, Path("scripts/snapshot-recovery.mjs")):
+                  data = path.read_bytes()
+                  assert data.count(old) == 1 and "'" not in str(scratch)
+                  path.write_bytes(data.replace(old, scratch.as_posix().encode()))
+              run(9, str(target))
+          else:
+              run(6, "tests/chat/permissions-linux.test.ts")
+          run(4, "--test-name-pattern=refuses a file symlink|loadSkillResource rejects linked|rejects a symlink at the requested|a PATH rtk candidate behind",
+              "tests/chat/subagents.test.ts", "tests/phase2/resources.test.ts", "tests/phase2/rules.test.ts", "tests/phase2/rtk.test.ts")
+          PY
