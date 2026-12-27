@@ -1,7 +1,7 @@
 // Serialize settings mutations and restrict restores and policy updates to explicit, validated fields.
 export type Patch=Record<string,unknown>;
 export type Preferences=Patch & {
-  theme?:string; fontSize?:number; sendKey?:string; permission?:string; shell?:string; defaultModelId?:string|null;
+  language?:string; theme?:string; fontSize?:number; sendKey?:string; permission?:string; shell?:string; defaultModelId?:string|null;
   engine?:{turnBudgetTokens?:number;[key:string]:unknown}; composer?:{whileRunning?:string}; steer?:{pendingApproval?:string};
   compaction?:{enabled?:boolean;thresholdPercent?:number}; features?:Record<string,boolean>;
   protectedRoots?:string[];commandAllowlist?:string[];

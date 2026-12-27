@@ -1,6 +1,6 @@
 <!-- A stable article owns its keyed message blocks, live flow, plan and evidence disclosures. -->
 <script lang="ts">
-  import {untrack} from 'svelte';
+  import {flushSync,untrack} from 'svelte';
   import {readOnly,type Host,type Handoff} from './chat-host.ts';
   import {groups,deferHistory,eagerBlockLimit,flowFacts,stepLabels,changedPaths,type Turn,type Block} from './chat-model.ts';
   import ChatBlock from './ChatBlock.svelte';
@@ -50,6 +50,14 @@
     return {watches,handoffs:rules.handoffs(turn),updates:rules.isMirror(conv)?undefined:rules.memoryUpdates(turn)};
   });
   let title=$derived([facts?.title,trace?.failures&&trace.failures+' 项异常'].filter(Boolean).join(' · '));
+  // Keep a stable DOM for tool inspection and targeted navigation. The answer
+  // comes from the main turn only, never from a nested expert's progress text.
+  let expanded=$state(false);
+  let answer=$derived((turn.status==='done'||turn.status==='incomplete')&&!turn.undone&&
+    turn.outcome!=='unconfirmed'&&turn.planReview?.kind!=='draft'
+    ?turn.blocks.findLast(b=>b.kind==='text'&&!!b.text.trim()):undefined);
+  let compact=$derived(!!answer&&!expanded);
+  let issues=$derived(!!answer&&turn.blocks.some(b=>b.kind==='tool'&&(b.status==='denied'||b.status==='error')));
   let flowOpen=$state(false);
   let previousFailures=0;
   const controls:Record<string,ReturnType<typeof ChatBlock>|undefined>=Object.create(null);
@@ -66,6 +74,8 @@
       const active=document.activeElement?.closest<HTMLElement>('.blocks > [data-block-id]');
       focusAnchor=active&&article.contains(active)?active.dataset.blockId:undefined;
     }
+    if(next.status==='running')expanded=false;
+    else if(running&&article?.contains(document.activeElement))expanded=true;
     source=next;
     turn={...next};
     features={...H.state.settings?.features};
@@ -111,9 +121,9 @@
   <button type="button" class="icon-btn xs" title={label} aria-label={label} onclick={run}><ChatIcon {H} {name}/></button>
 {/snippet}
 {#snippet block(b:Block,process:boolean)}
-  <ChatBlock {H} {b} {features} ctx={process?{...ctx,process}:ctx} bind:this={controls[b.id]} refresh={()=>update(source)}/>
+  <ChatBlock {H} {b} {features} final={answer?.id===b.id} ctx={process?{...ctx,process}:ctx} bind:this={controls[b.id]} refresh={()=>update(source)}/>
 {/snippet}
-<article bind:this={article} class={'turn st-'+turn.status} class:undone={turn.undone} data-turn-id={turn.id}>
+<article bind:this={article} class={'turn st-'+turn.status} class:undone={turn.undone} class:answer-only={compact} data-turn-id={turn.id}>
   <div class="user-row"><div class="user-bubble" data-message-id={turn.messages?.[0]?.id??turn.id}>
     {#if scope}<details class="turn-scope-info"><summary title={scope.hint}>{scope.label}</summary><div>{scope.hint}</div></details>{/if}
     {#if turn.attachments?.length}<ChatMedia {H} {ctx} attachments={turn.attachments}/>{/if}
@@ -133,6 +143,12 @@
     </div>
   </div></div>
   <div class="assistant">
+    {#if answer && (turn.blocks.length>1 || facts || turn.usage || turn.verification || turn.assessment || turn.modelId)}
+      <button type="button" class="turn-steps" class:issues aria-expanded={expanded} onclick={()=>flushSync(()=>{expanded=!expanded;})}>
+        <ChatIcon {H} name="chevron-right"/>
+        <span data-ui-label>{expanded?'收起执行过程':issues?'查看执行过程与异常':'查看执行过程'}</span>
+      </button>
+    {/if}
     {#if facts}
       <details bind:open={flowOpen} class="operator-flow" class:attention={trace?.urgent}>
         <summary {title}>{title}</summary>
@@ -225,7 +241,7 @@
         </div>
       </div>
     {/if}
-    <ChatFooter {H} {turn} {source} {locked} receipt={features.deliverySummary===true}/>
+    <ChatFooter answer={compact&&answer?.kind==='text'?answer.text:undefined} {H} {turn} {source} {locked} receipt={features.deliverySummary===true}/>
     <ChatWhy {H} {turn}/>
   </div>
 </article>

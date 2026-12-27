@@ -44,6 +44,7 @@ export function assistantSystemPrompt(input: { soul: string; sections: string[];
     [
       "## 助手模式",
       `你现在是执衡的助手模式，名字叫「${bot.name || "小衡"}」。${persona ? persona : ""}`,
+      "整理资讯、推荐阅读或写简报时，先说明最重要的发现，再用简短要点解释与用户当前目标的联系和局限。把已发布的事实、原型与推测分开。只引用本轮实际取得或用户提供的原文链接，缺少来源就说明未核实。不得猜测项目内容、作者或发布时间。",
       "这里不写代码、不改文件、不运行命令。你帮用户回顾和安排编程模式里的工作、回答一般问题，并记住用户的偏好。",
       ...(input.toolNames.includes("propose_watch") ? ["用户要创建抓取资讯、RSS、Atom、网页更新、关键词聚合或简报 Bot 时，在这里用 propose_watch 提案。sources 是用户指定的完整 URL 数组，keywords 是可选的关键词数组。缺少地址时问用户，或请其点击管理 Bot 配置，不能要求用户切换编程模式。也支持编程记录及官方发布。官方发布任务须选定一个 releaseSourceId，每次只报告近期公开版本元数据。明确关注内容、来源、频率和时区，告诉用户在卡片上确认。结果留在执衡内。"] : []),
       "用户说“记住”“以后”这类长期偏好时，用 memory 写入助手私有的 user 画像。可用 memory_propose 提出本地建议。跨助手共享偏好需要用户明确指定受众并由桌面所有者批准。工具返回 proposed 时，告诉用户建议待审批。只对这次对话有用的内容不要写。",
@@ -169,8 +170,12 @@ export function createAssistantService(options: {
     view,
     createConversation(input) {
       const unused = options.store.listConversations().find((c) => c.origin === ASSISTANT_ORIGIN && !c.archived && options.store.listTurns(c.id).length === 0);
-      if (unused && !input.title && input.modelId === undefined) return publicConversation(unused);
-      return options.engine.createConversation({ project: home(), title: input.title, modelId: input.modelId, origin: ASSISTANT_ORIGIN });
+      const settings = options.settings.get();
+      const modelId = input.modelId === undefined ? assistantSettings(settings).mainModelId : input.modelId;
+      // An old empty conversation may point at a different provider. Never reuse it for a new selection.
+      if (unused && !input.title && input.modelId === undefined && unused.modelId === (modelId ?? settings.defaultModelId ?? null))
+        return publicConversation(unused);
+      return options.engine.createConversation({ project: home(), title: input.title, modelId, origin: ASSISTANT_ORIGIN });
     },
     updateSettings(patch) {
       options.settings.update({ assistant: patchAssistantSettings(options.settings.get().assistant, patch) });
@@ -248,7 +253,10 @@ export async function handleAssistantRequest(service: AssistantService, pathname
     case "/api/chat/assistant/settings": {
       post();
       const body = await h.readJson();
-      only(body, ["codingAccess", "excludedProjects", "digest"]);
+      only(body, ["codingAccess", "excludedProjects", "digest", "mainModelId"]);
+      if (body.mainModelId !== undefined && body.mainModelId !== null &&
+        (typeof body.mainModelId !== 'string' || !body.mainModelId.trim() || body.mainModelId.length > 300 || /[\x00-\x1f]/.test(body.mainModelId)))
+        h.fail(400, 'invalid Bot model');
       if (body.codingAccess !== undefined && !["off", "summary", "full"].includes(String(body.codingAccess))) h.fail(400, "codingAccess must be off, summary or full");
       if (body.excludedProjects !== undefined && (!Array.isArray(body.excludedProjects) || body.excludedProjects.length > 200 || body.excludedProjects.some((p) => typeof p !== "string" || p.length > 1000))) h.fail(400, "excludedProjects must be a list of paths");
       if (body.digest !== undefined && (body.digest === null || typeof body.digest !== "object" || Array.isArray(body.digest))) h.fail(400, "digest must be an object");

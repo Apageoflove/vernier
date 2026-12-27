@@ -1,7 +1,7 @@
 // Run with Node 24: node scripts/verify-core-mutations.mjs [--root <read-only checkout>].
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,9 +18,25 @@ function complete(target, run, edits) {
       || (run.success === false && run.exit === 1 && counts.passed === 0 && counts.failed === 1 && result.status === 'fail'));
 }
 
+// Pin the actual assertion (and its context for repeated statements), not an
+// absolute line number. Absence or ambiguity is an invalid control, never a kill.
+export function assertionLine(source, anchor) {
+  if (typeof anchor !== 'string' || !anchor.trim()) return null;
+  const lines = source.split(/\r?\n/).map(line => line.trim());
+  const expected = anchor.split(/\r?\n/).map(line => line.trim());
+  let match = null;
+  for (let end = expected.length; end <= lines.length; end++) {
+    if (!expected.every((value, i) => lines[end - expected.length + i] === value)) continue;
+    if (match !== null) return null;
+    match = end;
+  }
+  return match;
+}
+
 /** A nonzero exit is useful only with the predicted assertion at its original call site. */
 export function scoreMutation(target, baseline, variant) {
-  if (!complete(target, baseline, 0) || !baseline.success) return 'invalid-baseline';
+  if (!Number.isSafeInteger(target.line) || target.line < 1 || !complete(target, baseline, 0) || !baseline.success
+      || (target.testHash !== undefined && target.testHash !== baseline.testHash)) return 'invalid-baseline';
   if (!complete(target, variant, 1)) return 'invalid-variant';
   if (baseline.sourceHash !== variant.sourceHash || baseline.testHash !== variant.testHash) return 'source-drift';
   if (variant.success) return 'survived';
@@ -36,78 +52,78 @@ const targets = [
     id: 'expert-routing', source: 'expert-route', test: 'expert-route',
     name: '简单问答不分派专家，也不产生任何路由模型调用',
     from: 'work ? "complex" : "simple";', to: 'work ? "complex" : "complex";',
-    line: 33, expected: 'simple', actual: 'complex',
+    anchor: "assert.equal(classified.complexity, 'simple');", expected: 'simple', actual: 'complex',
   },
   {
     id: 'permission-a3', source: 'permissions', test: 'permissions-phase-a',
     name: 'A1-12 A3 git writes stay guarded in every mode',
     from: "if (outward) return { decision: 'ask', reason: outward",
     to: "if (outward) return { decision: 'deny', reason: outward",
-    line: 158, expected: 'ask', actual: 'deny',
+    anchor: "assert.equal(v.decision, 'ask', command);", expected: 'ask', actual: 'deny',
   },
   {
     id: 'routing', source: 'input-router', test: 'input-router',
     name: 'B3-05 an awaiting-approval session queues rather than silently replacing the approval',
     from: "route: 'queue', reason: '有待处理的审批", to: "route: 'steer', reason: '有待处理的审批",
-    line: 72, expected: 'queue', actual: 'steer',
+    anchor: "assert.equal(d.route, 'queue');", expected: 'queue', actual: 'steer',
   },
   {
     id: 'cache', source: 'prompt-cache', test: 'prompt-cache',
     name: 'B-P11 a first request is its own reason, not an unexplained miss',
     from: "if (!prev) return 'first_request';", to: "if (!prev) return 'model_changed';",
-    line: 166, expected: 'first_request', actual: 'model_changed',
+    anchor: "assert.equal(mod.diagnoseCacheMiss(null, next), 'first_request',", expected: 'first_request', actual: 'model_changed',
   },
   {
     id: 'spec-evidence', source: 'work-items', test: 'work-items',
     name: 'legacy receipts remain readable but cannot satisfy any close, even at the exact revision',
     from: "if (!('runId' in receipt)) return 'unverified';", to: "if (!('runId' in receipt)) return 'accepted';",
-    line: 272, expected: 'unverified', actual: 'accepted',
+    anchor: "assert.equal(originalTask(items, { projectId, itemId }, 'task-1').acceptanceState, 'unverified');", expected: 'unverified', actual: 'accepted',
   },
   {
     id: 'rewind', source: 'checkpoints', test: 'rewind-checkpoints',
     name: 'one unreadable manifest row does not hide independently verified files in the preview',
     from: 'turnId: point.id, path, reason: String(error), blocking: true',
     to: 'turnId: point.id, path, reason: String(error), blocking: false',
-    line: 72, expected: true, actual: false, operator: '==',
+    anchor: "assert.ok(preview.omissions.some(entry => entry.blocking && entry.reason.includes('路径')));", expected: true, actual: false, operator: '==',
   },
   {
     id: 'cross-surface-idempotency', source: 'mission-control', test: 'mission-control',
     name: 'the same approval from two surfaces and after restart has one durable receipt and one two-argument host call',
     from: "status === 'applied' ? 'duplicate' : status === 'stale'",
     to: "status === 'applied' ? 'applied' : status === 'stale'",
-    line: 57, expected: 'duplicate', actual: 'applied',
+    anchor: "assert.equal(second.status, 'duplicate');", expected: 'duplicate', actual: 'applied',
   },
   {
     id: 'shared-main-reserve', source: 'request-ledger', test: 'request-ledger',
     name: 'preflight never spends or promises capacity and cannot outlive another debit or the approval',
     from: "grant[k]-spent[k]-held[k]-(request.stage === 'main' ? 0 : main[k])",
     to: 'grant[k]-spent[k]-held[k]',
-    line: 27, expected: false, actual: true,
+    anchor: "assert.equal(book.available(child),false);", expected: false, actual: true,
   },
   {
     id: 'relay-context-capacity', source: 'relay-policy', test: 'relay-policy',
     name: 'fail closed on unconfirmed identity, terms, data boundary, protocol and required capabilities',
     from: 'target.context < task.context + task.output', to: 'target.context < task.context',
-    line: 31, expected: 'hold', actual: 'offer',
+    anchor: "assert.equal(relayDecision(order, task, id => ({ ...byId(id)!, ...change })).action,'hold');", expected: 'hold', actual: 'offer',
   },
   {
     id: 'delivery-failed-write', source: 'delivery-checkpoint', test: 'delivery-checkpoint',
     name: '拒绝重复、乱序、孤立、缺失、错误及含图的工具回执',
     from: '!id || message.isError || !open.has(id)', to: '!id || !open.has(id)',
-    line: 218, expected: false, actual: true,
+    anchor: "assert.equal(safeDeliveryHistory(messages), false);", expected: false, actual: true,
   },
   {
     id: 'live-revoked-cursor', source: 'mission-live', test: 'mission-live',
     name: 'moving or deleting an owner invalidates pending text and a revoked cursor cannot replay it',
     from: 'previous.scope === stamp && previous.aclVersion === aclVersion', to: 'previous.scope === stamp',
-    line: 303, expected: 'snapshot', actual: 'delta',
+    anchor: "f.service.subscribeLive(missionOperator, scope, cursor, onFrame, stop)();\nassert.equal(frames.at(-1)!.kind, 'snapshot');", expected: 'snapshot', actual: 'delta',
   },
   {
     id: 'delivery-truncated-replay', source: 'training-replay', test: 'training-replay',
     name: 'new cases omit raw fields and cannot self-authorize or claim evidence',
     from: "if (failure === 'output-limit') return 'check-continuation';",
     to: "if (failure === 'output-limit') return 'accept';",
-    line: 23, operator: 'notStrictEqual', expected: 'accept', actual: 'accept',
+    anchor: "assert.notEqual(evaluateCase(compileCase({ ...healthy, ...unsafe } as typeof healthy)), 'accept');", operator: 'notStrictEqual', expected: 'accept', actual: 'accept',
   },
 ].map(target => ({ operator: 'strictEqual', ...target,
   source: `src/chat/${target.source}.ts`, test: `tests/chat/${target.test}.test.ts` }));
@@ -212,7 +228,10 @@ function main(args) {
   }
   let killed = 0;
   const deadline = performance.now() + 24000;
-  for (const target of targets) {
+  for (const definition of targets) {
+    const bytes = readFileSync(join(root, definition.test));
+    const target = { ...definition, line: assertionLine(bytes.toString('utf8'), definition.anchor),
+      testHash: createHash('sha256').update(bytes).digest('hex') };
     const baseline = execute(root, tmp, target, false, deadline);
     // A failed control leaves no evidence that a mutant could be killed by this test.
     const variant = complete(target, baseline, 0) && baseline.success

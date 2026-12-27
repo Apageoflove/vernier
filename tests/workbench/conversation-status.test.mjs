@@ -59,9 +59,12 @@ test('Chromium sidebar reads opt-in status from bootstrap and the live stream an
     const badge = (id, text) => row(id).locator('.conv-status').getByText(text, { exact: true });
     await badge('finished', '已完成').waitFor();
     await badge('running', '进行中').waitFor();
-    await badge('approval', '等你决定 · 待审批').waitFor();
-    await badge('question', '等你决定 · 待回答').waitFor();
-    await badge('both', '等你决定 · 待审批、待回答').waitFor();
+    await badge('approval', '待审批').waitFor();
+    assert.ok((await row('approval').getAttribute('aria-label')).includes('等你决定 · 待审批'));
+    await badge('question', '待回答').waitFor();
+    assert.ok((await row('question').getAttribute('aria-label')).includes('等你决定 · 待回答'));
+    await badge('both', '审批/回答').waitFor();
+    assert.ok((await row('both').getAttribute('aria-label')).includes('等你决定 · 待审批、待回答'));
     await badge('errored', '错误').waitFor();
     assert.equal(await row('without-projection').locator('.conv-status').count(), 0);
 
@@ -80,7 +83,8 @@ test('Chromium sidebar reads opt-in status from bootstrap and the live stream an
     await page.evaluate(() => { window.H.state.settings.features.conversationStatus = true; });
     settings.update({ features: { conversationStatus: true } });
     await badge('running', '已完成').waitFor();
-    await badge('question', '等你决定 · 待回答').waitFor();
+    await badge('question', '待回答').waitFor();
+    assert.ok((await row('question').getAttribute('aria-label')).includes('等你决定 · 待回答'));
     assert.equal(await badge('finished', '已完成').count(), 0);
   } finally {
     await browser?.close();

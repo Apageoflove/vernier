@@ -64,7 +64,7 @@
   }
   onMount(()=>{void loadProviders();void readProxy();});
 </script>
-<div class="set-head"><div><h2>模型</h2><p class="set-desc">默认模型和自定义服务商。Magpie 模型自动发现。</p></div></div>
+<div class="set-head"><div><h2>模型</h2><p class="set-desc">Auto 使用 Magpie 中已勾选的模型，以及下方单独授权的其他中转和厂商直连模型。优先使用套餐额度，其次免费，最后按量付费。</p></div></div>
 <section class="set-card"><h3>默认模型</h3>
   <SettingsModelSelect models={catalog} label="新对话默认使用" empty="自动选择" value={primary} onchange={choose}/>
   <div class="row"><button type="button" class="btn" disabled={refreshing} onclick={refresh}>刷新模型列表</button><span class="muted">共 {catalog.length} 个可用模型</span></div>
@@ -95,7 +95,7 @@
             {/if}
           </div>
         </div>
-      {:else}<p class="muted">还没有自定义服务商。可以添加 OpenAI 兼容接口、Anthropic、DeepSeek、本地 Ollama 等。</p>{/each}
+      {:else}<p class="muted">可添加其他中转或厂商直连。填写接口地址和密钥，在第 3 步选择模型及 Auto 计费方式。</p>{/each}
     {/if}
   </div>
 </section>

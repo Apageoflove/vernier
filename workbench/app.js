@@ -27,6 +27,7 @@
     if (!S.settings && window.harnessDesktop?.isDesktop) return;
     const pref = st.theme || localStorage.getItem('zh.v2.theme') || 'system';
     const dark = pref === 'dark' || (pref === 'system' && darkQuery.matches);
+    if (S.settings) H.locale?.use(st.language||'zh-CN');
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     const link = $('hljs-theme');
     const href = '/vendor/hljs-' + (dark ? 'dark' : 'light') + '.css';
@@ -93,6 +94,7 @@
       return true;
     },
     toggleRight(open = !this.rightOpen(), save = true) {
+      if(!open)H.botDock?.hide(false);
       const returnFocus = !open && $('panel').contains(document.activeElement);
       const toggle = $('btn-toggle-right');
       app.classList.toggle('right-open', open);
@@ -273,19 +275,38 @@
     }
   }
 
+  let outline;
+  // Navigation never changes the active branch, reloads the session or submits a draft.
+  function jumpTurn(id) {
+    const index=S.turns.findIndex(t=>t.id===id&&t.conversationId===S.currentId&&!t.hidden);
+    if(index<0)return false;
+    S.pinned=false;
+    if(!turnEls.has(id)){
+      S.limit=Math.max(S.limit,S.turns.length-index);
+      stream.render();
+    }
+    const node=turnEls.get(id);
+    if(!node?.isConnected)return false;
+    node.scrollIntoView({block:'start',inline:'nearest'});
+    return true;
+  }
+
   function renderChat() {
     settleScopedRequests();
     syncTodoDock();
     refreshLedgerChip();
     updateHeader();
     stream.render();
+    outline?.sync();
+    window.dispatchEvent(new Event("vernier-transcript"));
   }
-  H.view = { render: renderChat };
+  H.view = { render: renderChat, jumpTurn };
 
   /** Reveal and focus the requested block in an already rendered turn. */
   H.focusTurnBlock = (turnId, blockId) => {
     const turn = turnEls.get(turnId);
     if (!turn?.isConnected || typeof blockId !== 'string' || !blockId) return false;
+    if(turn.classList.contains('answer-only'))turn.querySelector('.turn-steps')?.click();
     const block = turn.querySelector(`[data-block-id="${CSS.escape(blockId)}"]`);
     if (!block) return false;
     for (let parent = block.parentElement; parent !== turn; parent = parent.parentElement) {
@@ -346,6 +367,7 @@
     if (i >= 0) S.turns[i] = turn; else S.turns.push(turn);
     settleScopedRequests();
     stream.replace(turn, previous);
+    outline?.sync();
     if (previousLatest?.id !== S.turns.at(-1)?.id) refreshPlanReview(previousLatest);
     afterChange();
   }
@@ -474,6 +496,8 @@
     H.toast(message, level, { ms: 6500, action: { label: '查看', run() {
       const target = turnEls.get(id)?.querySelector(selector);
       if (!target) return;
+      const article=turnEls.get(id);
+      if(article?.classList.contains('answer-only'))article.querySelector('.turn-steps')?.click();
       if (expand) target.open = true;
       target.scrollIntoView({ block: 'nearest' });
       (target.querySelector('button, summary') ?? target).focus({ preventScroll: true });
@@ -492,6 +516,7 @@
       case 'conversation': onConversation(ev.conversation); break;
       case 'conversation_deleted':
         S.convs.delete(ev.conversationId);
+        try{localStorage.removeItem('vernier.turnMarks.v1.'+ev.conversationId);}catch{}
         planRequests.delete(ev.conversationId);
         answerRequests.delete(ev.conversationId);
         if (ev.conversationId === S.currentId) newChat();
@@ -621,6 +646,7 @@
     localStorage.setItem('zh.v2.current', id);
     if (changed) {
       S.turns = [];
+      outline?.sync();
       stream.status('loading', '正在加载…');
       updateHeader();
       H.composer.loadDraft(id);
@@ -890,6 +916,18 @@
     return Boolean(view.pending || view.conflicts.length || view.omissions.some(item => item.blocking));
   }
 
+  // Match each snapshot to its own recorded turn. Never reconstruct missing
+  // file contents from disk or treat an unavailable preview as an empty patch.
+  function rewindDetails(view) {
+    const turns = new Map(S.turns.map(t => [t.id,t]));
+    const key = path => String(path).replaceAll('\\','/');
+    return { ...view, files:view.files.map(file => {
+      const blocks = turns.get(file.turnId)?.blocks ?? [];
+      const edits = blocks.filter(b => b.kind === 'change' && key(b.change.path) === key(file.path));
+      return { ...file, edits:edits.map(b => b.change) };
+    }) };
+  }
+
   async function undo(turn) {
     const c = H.current();
     if (!c) return;
@@ -897,7 +935,7 @@
       const view = await H.api.rewindPreview(c.id, turn.id);
       if (S.currentId !== c.id) return;
       const blocked = rewindBlocked(view);
-      const preview = H.turnViews.rewind(view);
+      const preview = H.turnViews.rewind(rewindDetails(view));
       let ok;
       try {
         ok = await H.confirm({ title: '撤销本轮改动', body: preview.body, ok: blocked ? '知道了' : '撤销' });
@@ -1022,7 +1060,7 @@
         const view = await H.api.rewindPreview(id, turn.id);
         if (S.currentId !== id) return;
         if (mode === 'edit') { stream.edit(turn, messageId, input, view); return; }
-        const preview = H.turnViews.rewind(view, {
+        const preview = H.turnViews.rewind(rewindDetails(view), {
           following: S.turns.slice(S.turns.findIndex(t => t.id === turn.id) + 1).length,
           hasFiles: view.files.length > 0 || rewindBlocked(view),
         });
@@ -1119,6 +1157,7 @@
     if (H.presentation?.activate(app)) $('composer-wrap').prepend($('to-bottom'));
     else H.layout.init();
     H.sidebar.init();
+    outline = H.sidebar.installOutline({chat,scroller,turnEls,jumpTurn});
     H.assistant?.init();
     H.panels.init();
     H.composer.init();

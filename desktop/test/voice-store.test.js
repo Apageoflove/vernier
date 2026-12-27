@@ -20,6 +20,33 @@ test('encrypted first, env fallback, fingerprint scopes and dual measurement',()
   assert.equal(db.clear().remaining,47.5);assert.equal(db.snapshot().total.calls,0);
   db.close();
 });
+test('custom speech profiles isolate credentials, usage and limits from other endpoints and models',()=>{
+  const root=folder(),env=sample(),db=store(root,stub,env);
+  const a={protocol:'transcriptions',endpoint:'https://voice.invalid/v1/audio/transcriptions',model:'vendor/speech-v1'};
+  try{
+    db.save({limit:777,stop:false},'settings');
+    const empty=db.save(a,'connect');
+    assert.equal(db.credentials(),'');assert.equal(empty.settings.stop,true);assert.equal(empty.canImport,false);
+    assert.equal(empty.estimatedCny,null);assert.throws(()=>db.save({},'import'));
+    const view=db.save(a,'connect','custom-token-1234');
+    assert.equal(db.credentials(),'custom-token-1234');
+    assert.ok(!JSON.stringify(view).includes('custom-token'));
+    db.save({...view.settings,limit:60},'settings');
+    db.record({id:'voice',keyFingerprint:view.fingerprint,started:1,ended:2,bytes:32000,state:'ok'});
+    assert.equal(db.snapshot().remaining,59);
+    const other=db.save({...a,model:'other'},'connect');
+    assert.equal(other.settings.limit,0);assert.equal(other.total.calls,0);
+    db.save({...a,endpoint:'https://voice.invalid/other'},'connect');
+    assert.equal(db.credentials(),'');
+    assert.equal(db.save(a,'connect').remaining,59);
+    assert.equal(db.save(require('../../src/desktop/voice-store.cjs').defaults,'connect').settings.limit,777);
+    assert.equal(db.credentials(),env);
+    for(const endpoint of ['http://remote.invalid/api','https://u:p@remote.invalid/x','https://remote.invalid/foo?key=abc','file:///abc','http://localhost.evil/example'])
+      assert.throws(()=>validate({...a,endpoint}));
+    assert.equal(validate({...a,endpoint:'http://127.0.0.1:9800/asr'}).model,a.model);
+    assert.throws(()=>validate({...a,model:'=unsafe'}));
+  }finally{db.close();}
+});
 test('no cleartext fallback or credential forwarding',()=>{
   const db=store(folder(),{isEncryptionAvailable:()=>false},'');
   assert.throws(()=>db.save({},'save',sample()));assert.equal(db.credentials(),'');

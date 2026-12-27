@@ -4,6 +4,13 @@ import test from 'node:test';
 import { checkPromptDraft } from '../../src/chat/prompt-draft.ts';
 
 const original = '  请核对 "E:\\my docs\\清单.txt" 与 src/chat/a.ts，预算 -12.50%，不要删除。@图片2 @图片1\n';
+test('plain prose stays compact without flattening code or removing negative conditions',()=>{
+  const text='请分析项目。不要代替我完成。';
+  assert.equal(plainSuggestion(text,'## 请分析项目。\n- **不要代替我完成。**'),text);
+  assert.equal(plainSuggestion('x\ny','x\ny'),'x\ny');
+  assert.ok(checkPromptDraft(text,plainSuggestion(text,'请分析项目。\n- 代替我完成。')));
+});
+
 const proposed = original.replace('请核对', '请逐项核对');
 
 test('a rewrite can clarify prose without normalizing the original text or attachment order', () => {
@@ -33,7 +40,7 @@ test('changed signs, repeated counts, negative instructions, paths and attachmen
   ]) assert.ok(checkPromptDraft(before, after), before);
 });
 
-import { createPromptOptimizer, type PromptReply, type PromptRuntime } from '../../src/chat/prompt-optimize.ts';
+import { plainSuggestion, createPromptOptimizer, type PromptReply, type PromptRuntime } from '../../src/chat/prompt-optimize.ts';
 
 const request = { text: original, modelId: 'offline/side', confirmBilling: true as const };
 const usage = { input: 101, output: 28, cacheRead: 8, cacheWrite: 4, totalTokens: 141 };

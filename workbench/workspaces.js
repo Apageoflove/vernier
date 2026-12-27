@@ -1,4 +1,4 @@
-﻿/* Workspace controls are operator actions and never registered as model tools. */
+/* Workspace controls are operator actions and never registered as model tools. */
 (() => {
   const H = window.H;
   const h = H.h;
@@ -36,7 +36,9 @@
             row.append(button(label, async () => {
               const target = action === 'push' ? 'origin' : action === 'discard' ? `${w.path}（保留分支）` : `${w.parentPath ?? w.repoRoot} · ${w.baseRef}`;
               if (!await H.confirm({ title: label, body: `${w.branch} → ${target}`, ok: label, danger: true })) return;
-              await H.api.worktree(w.id, 'finish', { action, confirm: `${w.id}:${action}` }); await refresh();
+              await H.api.worktree(w.id, 'finish', { action, confirm: `${w.id}:${action}` });
+              if (action !== 'push') window.dispatchEvent(new Event('harness:worktree-changed'));
+              await refresh();
             }));
           }
         }
@@ -52,7 +54,9 @@
       const planned = h('p', {role:'status'});
       const create = button('创建并打开会话', async () => {
         const { conversation } = await H.api.createWorktree({ repoRoot: repo.value, title: title.value, id:draft.id });
-        H.state.convs.set(conversation.id, conversation); await H.actions.open(conversation.id); dialog.close();
+        H.state.convs.set(conversation.id, conversation);
+        window.dispatchEvent(new CustomEvent('harness:worktree-changed', { detail: { id: conversation.id, repo: repo.value } }));
+        await H.actions.open(conversation.id); dialog.close();
       });
       function updatePlan() {
         const generationAtInput = ++generation;

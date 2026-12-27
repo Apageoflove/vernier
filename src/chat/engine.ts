@@ -23,6 +23,7 @@ import { directCatalog, directEcho, directPermit, directTransport, eligibleSourc
 import { createRetry, resumeText } from './engine-retry.ts';
 import { planTurn, type TurnPolicy } from './turn-plane.ts';
 import { chooseAuto, needsSecondPass, summarizeTitle, type AutoPlan } from './auto-route.ts';
+import { requireChecked } from './magpie-auto.ts';
 import { automaticRouteProfiles, boundAutomaticProfile, isProfileEnabled, subagentExtension } from './subagents.ts';
 import { requestDispatch, type DispatchGrant, type DispatchIntent } from './request-dispatch.ts';
 import {
@@ -113,8 +114,11 @@ type PiModel = NonNullable<CreateAgentSessionOptions['model']>;
 type PiThinking = NonNullable<CreateAgentSessionOptions['thinkingLevel']>;
 
 
+import { projectHistory } from './project-history.ts';
+
 export type ChatEngineOptions = {
   interactiveShellApproval?: boolean;
+  desktopShell?: boolean;
   /** Desktop build confirmed for this host instance, never a turn or renderer option. */
   runBuild?: string;
   /** Trusted, per-turn upper bounds for isolated runs. Renderer input cannot supply these. */
@@ -734,7 +738,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   }
   function goalGuard(run:Run|undefined|null,name:string){
     if(!run||options.intentPolicy!=='versioned'||name==='ledger_read')return;
-    if(readOnlyToolNames.includes(name)&&!['Agent','public_research_search'].includes(name))return;
+    if(readOnlyToolNames.includes(name)&&!['Agent','public_research_search','paper_lookup'].includes(name))return;
     const s=store.getState<Living>(goalKey(run));
     if(!s)return;
     if(s.conflicts.length)return '目标有歧义，请先确认要替换的旧项。';
@@ -1143,11 +1147,45 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     return { ...view, statusView: { kind } };
   }
 
+  // Reuse both visible endpoints of the status query. Opening a sidebar must
+  // never read every transcript, change a saved name or incur a model charge.
+  function sidebarView(c:Conversation, topic?:{first:string;latest:string}):Conversation {
+    const view=publicConversation(c);
+    if(!topic || c.manualTitle || c.origin!=='user' || !topic.first || autoTitle(topic.first)!==c.title)return view;
+    function subject(text:string){
+      const parts=redact(text).replace(/https?:\/\/\S+|[\w+.-]+@[\w.-]+|[A-Za-z\d_-]{28,}/g,' ')
+        .replace(/(?:现在是|今天是)?(?:早上|上午|下午|晚上)?\s*\d{1,2}[:：]\d\d(?:分)?/g,' ')
+        .split(/[，,。！？；\n!?;]+/).map(part=>part.trim()
+          .replace(/^(?:[#*\d、.：:\s]|请你|请|帮我|麻烦你?|我想要?|我希望|能否|可以|接下来|接着|继续|please\s+|can you\s+|could you\s+)+/i,'')
+          .replace(/^(?:所以|那么|然后|现在|接下来|下一步|目前)+/,'')
+          .replace(/^((?:此|这个|当前|本)?项目)(?:接下来|后续)?(?:可以|应该)?(?:怎么|如何)(优化|改进|完善|设计|重构)$/,'$2项目')
+          .replace(/^(?:查看|了解|梳理|分析)(?:此|这个|当前|本)?项目(?:了解|的所有细节|全部细节|.*来龙去脉).*/,'梳理项目结构')
+          .replace(/[\x60*#]/g,'').trim())
+        .filter(part=>part.length>1&&!/^(?:好的|完成|开始|开搞|不用问我|不限制?.{0,6}(?:时间|token)|continue|ok|yes|go on)$/i.test(part)
+          && !/(?:REDACTED|密钥|密码|口令|api.?key|token\s*[:=])/i.test(part));
+      const score=(p:string)=>Number(/修复|实现|调研|构建|梳理|优化|排查|设计|分析|验证|整理|总结|重构|检查|生成|提取|fix|build|review|add |debug|implement/i.test(p))*3+
+        Number(p.length>4)+Number(/[a-z]{3}/i.test(p));
+      const focus=parts.map(p=>p.match(/^(?:特别是|尤其是|其中|还有|以及)?([\p{L}\d_.-]{2,12}?)(?:也|同样|才是|是)?(?:很|非常|最|尤其|至关)?(?:关键|重要|核心|重点)$/u)?.[1]).find(Boolean);
+      const main=parts.sort((a,b)=>score(b)-score(a))[0]??'';
+      if(focus && /^(优化|完善|改进|重构|设计)项目$/.test(main))return main.slice(0,2)+focus;
+      // A file or repository often distinguishes two otherwise identical requests.
+      const anchor=parts.join(' ').match(/(?:^|\s)([\w.-]+\/[\w.-]+|[\w.-]+\.(?:py|tsx?|js|rs|md|go|json|css|svelte))(?=\s|$)/i)?.[1];
+      return anchor && main && !main.includes(anchor) ? main+' '+anchor : main;
+    }
+    const first=subject(topic.first),latest=subject(topic.latest);
+    const clip=(p:string,n:number)=>Array.from(p).slice(0,n).join('').trimEnd();
+    const pair=latest && first && !first.includes(latest) && !latest.includes(first);
+    const title=pair ? clip(first,12)+' · '+clip(latest,27-Math.min(12,Array.from(first).length)) : clip(latest.length>first.length?latest:first,28);
+    if(title && title!==c.title)view.sidebarTitle=title;
+    return view;
+  }
+
   /** Return the public shape without ever adding the projection to a stored conversation. */
   function conversationView(conversation: Conversation): Conversation {
     const assessments=new Map<string,NonNullable<Conversation['assessment']>>();
-    const result=runs.has(conversation.id)?undefined:store.latestVisibleTurnResults(conversation.id,assessments).get(conversation.id);
-    const view = withBlockers(publicConversation(conversation),requirements.blockers(conversation.id).get(conversation.id),assessments.get(conversation.id));
+    const topics=new Map<string,{first:string;latest:string}>();
+    const result=runs.has(conversation.id)?undefined:store.latestVisibleTurnResults(conversation.id,assessments,topics).get(conversation.id);
+    const view = withBlockers(sidebarView(conversation,topics.get(conversation.id)),requirements.blockers(conversation.id).get(conversation.id),assessments.get(conversation.id));
     if (!statusEnabled()) return view;
     const decisions = conversationDecisions(view.id).get(view.id);
     return projectConversation(view, decisions, result);
@@ -1701,7 +1739,6 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const identity=wireIdentity(actual);
       const approved=directPermit(actual);
       const echo=approved?directEcho(actual.api,approved.served):undefined;
-      const transport=approved?directTransport(approved,()=>!!directPermit(actual),streamOptions?.fetch):undefined;
       const choice = audit?.requested ?? (conversationId ? runs.get(conversationId)?.autoEffort ?? store.getConversation(conversationId)?.thinking : undefined)
         ?? streamOptions?.reasoning ?? 'off';
       // Pi clamps unknown rungs to off. Only restore a wire value for the exact registered target.
@@ -1731,12 +1768,32 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         m.provider===model.provider && m.id===model.id && m.api===model.api &&
         store.getConversation(owner.conversationId)?.autoRoute!=='manual' ? owner.autoEffort : undefined;
       const level=effort && actual.reasoning ? thinkingFor(effort,actual,conversationId) : undefined;
+      const runId=audit?.id??conversationId;
+      const active=runId?runs.get(runId):undefined;
+      const mode=runId?store.getConversation(runId)?.autoRoute:undefined;
+      const checkAuto=models.autoPool && !charges && (active?.automatic ||
+        (mode && mode!=='manual' && (active?.manualProject || audit?.lane==='child' || audit?.lane==='review')));
+      const planned=active?.automatic;
+      const tier=checkAuto && models.autoPool ? requireChecked(models.autoPool(),actual,
+        [planned?.primary,planned?.alternate,planned?.upgrade].find(x=>x?.id===actual.id)?.tier) : undefined;
+      // A cached SDK session must never send a new task with old credentials or through a replaced relay.
+      const imported=tier && actual.source==='custom' ? models.directKey?.(actual.id) : undefined;
+      const currentImport=()=>{
+        if(!imported || !models.autoPool || !tier ||
+            imported.generation!==models.registeredGeneration?.(modelRuntime,actual.id) ||
+            imported.generation!==models.directKey?.(actual.id)?.generation)return false;
+        requireChecked(models.autoPool(),actual,tier);
+        return true;
+      };
+      if(tier && actual.source==='custom' && !currentImport())throw Error('Auto 服务商授权已变化，请重新选择');
+      const transport=approved?directTransport(approved,()=>!!directPermit(actual),streamOptions?.fetch):
+        imported?directTransport(imported,currentImport,streamOptions?.fetch):undefined;
       const response = original(m, context, {
         ...streamOptions,
         ...(transport?{fetch:transport.request}:{}),
         ...(level ? {reasoning:level==='off'?undefined:level} : {}),
         // One paid stream may issue exactly one provider request, including in child runtimes.
-        ...(charges ? { maxRetries: 0, disableContinuation: true } : {}),
+        ...(charges || tier ? { maxRetries: 0, disableContinuation: true } : {}),
         onPayload: async (payload, source) => {
           // The SDK's options type cannot represent extended efforts. Recheck at serialization time.
           if (extended) {
@@ -1748,6 +1805,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
             payload = nativeReasoningPayload(live, extended, payload);
           }
           const next = await streamOptions?.onPayload?.(payload, source) ?? payload;
+          if(tier && models.autoPool){
+            requireChecked(models.autoPool(),actual,tier);
+            if(source.provider!==identity.provider || source.id!==identity.id || source.api!==actual.api ||
+                (next as {model?:unknown})?.model!==identity.id)
+              throw Error('自动路由目标已变化，已停止发送');
+          }
           if(approved){
             const current=models.get(actual.id);
             if(!current||!directPermit(current)||source.id!==identity.id||source.provider!==identity.provider||
@@ -1856,7 +1919,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   }
   const profiled = (id: string) => { const c = store.getConversation(id); return !!c && sessionProfile(c) !== null; };
 
-  const toolHooks = createToolHooks({ interactiveShellApproval: options.interactiveShellApproval, runtime, store, bus, settings: () => options.settings(), skillLibrary, profiled,
+  const toolHooks = createToolHooks({ desktopShell: options.desktopShell, interactiveShellApproval: options.interactiveShellApproval, runtime, store, bus, settings: () => options.settings(), skillLibrary, profiled,
     requirements, now, location, injection, rulesInjection, hookNotice, requestApproval, turnShadow, refreshShellChanges, waitForOperator });
 
   /** Dispose an unused session; an idle release also stops the conversation's background processes. */
@@ -2029,6 +2092,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     // Keep Agent out of that registry for a main-only run, and rebuild on the next ordinary turn.
     const solo = mainOnly(runs.get(conversation.id)?.turn);
     const key = sessionKey(conversation, settings, info, backendId, promptCacheLayers)
+      + (models.autoPool && info.source==='custom' ? '|provider:'+models.directKey?.(info.id)?.generation : '')
       + (conversation.autoRoute && conversation.autoRoute!=='manual'?'|auto:'+conversation.autoRoute+':'+conversation.thinking:'')
       + (profile ? `|profile:${profile.key}` : '') + (solo ? '|main-only' : '');
     const existing = lives.get(conversation.id);
@@ -2779,7 +2843,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   async function plannedSession(run:Run,conversation:Conversation):Promise<Conversation> {
     const policy=options.turnPolicy;
     const turn=run.turn;
-    // Explicit host grants and reviews take precedence. Do not re-route a resume.
+    // Explicit grants and reviews take precedence. Resume validates its own checkpoint before replanning.
     const strategy=conversation.autoRoute;
     if(options.adaptive?.mode==='shadow'&&options.adaptive.shadowDirect&&conversation.modelId&&
       (!strategy||strategy==='manual')&&!policy&&!charges&&!options.checkGrant&&!turn.versionOf&&!turn.planReview){
@@ -2795,9 +2859,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       if(conversation.origin.startsWith('bot:') && (conversation.modelId || !models.list().some(m=>m.source==='magpie')))return conversation;
       const history=store.listTurns(conversation.id).filter(t=>t.id!==turn.id);
       const context=(history.at(-1)?.usage?.contextTokens??0)+Buffer.byteLength(turn.userText)+4096;
+      const pool=models.autoPool?.();
+      if(pool && !pool.models.length)throw Error('Auto 暂无可用模型，请检查 Magpie 勾选、其他中转或厂商的 Auto 授权、连接及额度');
       const plan=chooseAuto({strategy,text:turn.userText,context,
-        vision:turn.attachments.some(a=>a.kind==='image'),video:turn.attachments.some(a=>a.kind==='video')},models.list(),history);
-      if(!plan)throw Error('Auto 没有找到满足工具、附件和上下文要求的 Magpie 模型，请手动选择');
+        vision:turn.attachments.some(a=>a.kind==='image'),video:turn.attachments.some(a=>a.kind==='video')},
+        pool?.models??models.list(),history,pool?.tiers);
+      if(!plan)throw Error('Auto 没有找到满足工具、附件和上下文要求的已授权模型，请手动选择');
       observeAuto(run,plan.primary.id,plan.primary.thinking,context,history);
       run.automatic=plan;
       run.autoEffort=plan.primary.thinking;
@@ -2857,6 +2924,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       live = await ensureSession(routedSession);
       if(routedSession!==conversation && live.model.id!==routedSession.modelId) throw Error("本轮主模型目录已变化，请重新确认");
       run.live = live;
+      if(models.autoPool && !charges && (run.automatic || (input.resume && run.manualProject &&
+          conversation.autoRoute && conversation.autoRoute!=='manual')))
+        requireChecked(models.autoPool(),live.model,run.automatic?.primary.tier);
       if (input.resume && run.turn.routedThinking && run.turn.modelId === live.model.id && conversation.autoRoute && conversation.autoRoute !== 'manual') {
         run.autoEffort = run.turn.routedThinking;
         live.session.setThinkingLevel(thinkingFor(run.autoEffort, live.model, conversation.id));
@@ -3082,6 +3152,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
   async function switchToFallback(run: Run, live: Live, id: string, kind: ModelErrorKind): Promise<boolean> {
     const selected=run.automatic && [run.automatic.alternate,run.automatic.upgrade].find(p=>p?.id===id);
     if(run.automatic && (!selected || !canAutoRelay(run) || live.model.id!==run.automatic.primary.id))return false;
+    if(selected && models.autoPool && models.autoPool().tiers.get(id)!==selected.tier)return false;
     const offer = relayOffers.get(run);
     relayOffers.delete(run);
     if (!selected && options.intentPolicy==='versioned' && (!charges || !offer)) {
@@ -3101,7 +3172,11 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       if (!model) throw new Error('注册失败');
       const intent = offer && relayAvailable(run,id,offer.from,model);
       if (charges && !intent) return false;
-      if(selected && (!canAutoRelay(run)||info.source!=='magpie'||!info.toolCall))return false;
+      if(selected){
+        if(!canAutoRelay(run)||!info.toolCall)return false;
+        if(models.autoPool)requireChecked(models.autoPool(),info,selected.tier);
+        else if(info.source!=='magpie')return false;
+      }
       const binding=run.routeBinding?continuationBinding(run,id):undefined;
       if(binding)binding.check(model);
       await live.session.setModel(model);
@@ -3682,7 +3757,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       throw new Error(`子代理模型不支持工具调用：${info.id}`);
     }
     if (!info || (execution && !info.toolCall)) throw new Error('已锁定的子代理模型不可用');
-    const mode = clampPermission(child.permission, parent.permission);
+    // Never outlive a parent downgrade or silently gain broader rights mid-delegation.
+    const initialMode = clampPermission(child.permission, parent.permission);
+    const liveChildMode = () => clampPermission(initialMode,store.getConversation(parentId)?.permission ?? 'ask');
     const cwd = child.cwd && isPlatformAbsolute(child.cwd) ? pathApi.resolve(child.cwd) : parent.project;
     const blocks: TurnBlock[] = [];
     const index = new Map<string, number>();
@@ -3721,7 +3798,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     let noProgress = false;
     const target: HookTarget = {
       ...(execution ? { onNoProgress: () => { noProgress = true; } } : {}),
-      conversationId: parentId, project: () => cwd, mode: () => mode, run: parentRun, access, sink: () => sink, writes: new Map(), denied: new Set(), child: true, agentId: child.agentId ?? randomUUID(), ownerId,
+      conversationId: parentId, project: () => cwd, mode: liveChildMode, run: parentRun, access, sink: () => sink, writes: new Map(), denied: new Set(), child: true, agentId: child.agentId ?? randomUUID(), ownerId,
       shell: () => (process.platform === 'win32' && !child.tools.includes('bash') ? 'powershell' : 'bash'), injectedRules: new Set(),
       ...(child.writeGuard ? {
         writeGuard: child.writeGuard, managedWrites: Boolean(execution),
@@ -3822,7 +3899,8 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
           ?{...m,sections:{...m.sections,method:'\n'+mounted}}:m)};
         if(execution.agentThinking){
           const current=models.get(info.id);
-          if(!current||current.id!==info.id||!eligibleSource(current,'child')||!current.toolCall||current.api!==info.api||
+          const checked=current && !charges && models.autoPool && requireChecked(models.autoPool(),current);
+          if(!current||current.id!==info.id||(!checked&&!eligibleSource(current,'child'))||!current.toolCall||current.api!==info.api||
               !describeModelReasoning(current).supported.includes(execution.agentThinking))
             throw Error('子代理型号或思考档位已变更');
         }
@@ -4764,7 +4842,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
 
   /** Reopen the last errored or interrupted turn and let the model pick up from the session state. */
   async function resume(id: string, turnId?: string, modelId?: string, requestId?: string): Promise<{ turnId: string }> {
-    requireChatConversation(id);
+    const initial=requireChatConversation(id);
+    if(models.autoPool && !charges && initial.autoRoute && initial.autoRoute!=='manual')
+      await models.waitForInitialModel?.(null);
     await waitNotBusy(id);
     rewind.assertReady(id);
     requireAvailable();
@@ -4779,7 +4859,33 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const conversation = requireConversation(id);
     if (turnId !== undefined && turn.id !== turnId) throw new Error('只能继续最后一轮');
     if (modelId !== undefined && !models.get(modelId)) throw new Error('备用模型不可用');
-    const resumeModel = manualRelayModel(turn, modelId, models);
+    const strategy=conversation.autoRoute;
+    const pool=!charges && strategy && strategy!=='manual' ? models.autoPool?.() : undefined;
+    let replacement:AutoPlan|undefined;
+    // Older desktop turns lack manualStart. Never replay a pending effect, override an explicit
+    // target, or move a pinned continuation just because a catalog entry disappeared.
+    if(pool && strategy && strategy!=='manual' && modelId===undefined && conversation.origin==='user' &&
+       !profiled(id) && !options.turnPolicy && !options.checkGrant && options.adaptive?.mode!=='primary' &&
+       !turn.planReview && !turn.versionOf && !turn.textPoint && !turn.outcome && !turn.operatorPause &&
+       !turn.blocks.some(b=>b.kind==='tool'&&b.status==='running') &&
+       (!turn.modelId || !models.relayOrder?.includes(turn.modelId))){
+      const history=turns.slice(0,-1);
+      const context=Math.max(turn.usage?.contextTokens??0,history.at(-1)?.usage?.contextTokens??0)+
+        Buffer.byteLength(turn.userText)+4096;
+      const files=[...turn.attachments,...(turn.messages??[]).flatMap(m=>m.attachments??[])];
+      const work={strategy,text:turn.userText,context,vision:files.some(a=>a.kind==='image'),video:files.some(a=>a.kind==='video')};
+      const current=pool.models.filter(m=>m.id===turn.modelId);
+      if(!chooseAuto(work,current,history,pool.tiers)){
+        replacement=chooseAuto(work,pool.models,history,pool.tiers)??undefined;
+        if(!replacement)throw Error('暂无可继续此任务的已授权模型。请检查模型勾选、服务连接和额度后再点继续。');
+      }
+    }
+    const resumeModel = replacement?.primary.id ?? manualRelayModel(turn, modelId, models);
+    if(pool){
+      const current=resumeModel && models.get(resumeModel);
+      if(!current)throw Error('请在已授权的模型中选择备用模型');
+      requireChecked(pool,current,replacement?.primary.tier);
+    }
     if (charges && resumeModel !== turn.modelId) throw new Error('预算不含人工换模授权，已挂起');
     const lastError = [...turn.blocks].reverse().find((b): b is Extract<TurnBlock, { kind: 'error' }> => b.kind === 'error')?.message;
     // Older turns may contain raw provider text. Only reuse an exact host label or classify it locally.
@@ -4803,6 +4909,12 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const access = turn.access ?? turnAccess.get(turn.id) ?? 'read';
     const run = createRun(id, conversation.project, turn, access);
     run.manualProject = !!turn.manualStart && conversation.origin==='user' && !profiled(id);
+    if(replacement){
+      run.automatic=replacement;
+      run.autoEffort=replacement.primary.thinking;
+      turn.blocks.push({kind:'notice',id:'notice:resume-route:'+randomUUID(),
+        text:'原模型已不可用，Auto 改用 '+replacement.primary.id+' 继续本轮'});
+    }
     if(options.adaptive?.mode==='primary'){
       run.recoveryCheck=restoration(run);
       run.recoveryCheck?.();
@@ -4833,7 +4945,8 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     bus.emit({ type: 'turn', turn: structuredClone(turn) });
     patchConversation(id, { lastStatus: 'running' });
     checkpointRun(run, 'streaming');
-    void execute(run, resumeModel ? { ...conversation, modelId: resumeModel } : conversation, { text: turn.userText, resume: resumeText(reason)+(run.completedBeforeResume.size?'\n已执行的工具：'+[...run.completedBeforeResume].join('、')+'。先核对已有回执，仅接续未完成的步骤。':'') });
+    const resumed=resumeModel ? {...conversation,modelId:resumeModel,thinking:replacement?.primary.thinking??conversation.thinking} : conversation;
+    void execute(run, resumed, { text: turn.userText, resume: resumeText(reason)+(run.completedBeforeResume.size?'\n已执行的工具：'+[...run.completedBeforeResume].join('、')+'。先核对已有回执，仅接续未完成的步骤。':'') });
     return { turnId: turn.id };
   }
 
@@ -5002,8 +5115,9 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     listConversations() {
       const blocked = requirements.blockers();
       const assessments=new Map<string,NonNullable<Conversation['assessment']>>();
-      const results=store.latestVisibleTurnResults(undefined,assessments);
-      const views = store.listConversations().map(c=>withBlockers(publicConversation(c),blocked.get(c.id),runs.has(c.id)?undefined:assessments.get(c.id)));
+    const topics=new Map<string,{first:string;latest:string}>();
+      const results=store.latestVisibleTurnResults(undefined,assessments,topics);
+      const views = store.listConversations().map(c=>withBlockers(sidebarView(c,topics.get(c.id)),blocked.get(c.id),runs.has(c.id)?undefined:assessments.get(c.id)));
       if (!statusEnabled()) return views;
       const decisions = conversationDecisions();
       return views.map(view => projectConversation(view, decisions.get(view.id), results.get(view.id)));
@@ -5018,7 +5132,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       const project = normalizeProject(input.project, options.settings().protectedRoots, runtime);
       const stamp = now();
       const conversation: Conversation = {
-        id: randomUUID(), title: input.title?.trim() || defaultTitle, project, modelId: input.modelId ?? settings.defaultModelId ?? null,
+        id: randomUUID(), title: input.title?.trim() || defaultTitle, ...(input.title?.trim() && input.title.trim()!==defaultTitle ? {manualTitle:true}:{}), project, modelId: input.modelId ?? settings.defaultModelId ?? null,
         ...(input.autoRoute ? {autoRoute:input.autoRoute} : {}),
         mode: 'chat', permission: input.permission ?? settings.permission, thinking: settings.thinking, pinned: false, archived: false,
         origin: input.origin ?? 'user', createdAt: stamp, updatedAt: stamp, lastStatus: 'idle', unread: false,
@@ -5042,7 +5156,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
         throw Object.assign(new Error('会话版本已更新，请核对后重试'),{status:409});
       }
       const next: Conversation = { ...current };
-      if (typeof patch.title === 'string' && patch.title.trim()) next.title = patch.title.trim().slice(0, 120);
+      if (typeof patch.title === 'string' && patch.title.trim()) { next.title = patch.title.trim().slice(0, 120); next.manualTitle=true; }
       if (typeof patch.memoryEnabled === 'boolean') next.memoryEnabled = patch.memoryEnabled;
       if (typeof patch.pinned === 'boolean') next.pinned = patch.pinned;
       if (typeof patch.archived === 'boolean' && patch.archived !== current.archived) {
@@ -5112,6 +5226,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
       requireChatConversation(id);
       return background.list(id).map(({id,command,status,startedAt,endedAt,exitCode})=>({id,command,status,startedAt,endedAt,exitCode}));
     },
+    projectHistory(id,before){ return projectHistory(store,id,before); },
     getConversation(id) {
       const conversation = requireConversation(id);
       const run = runs.get(id);

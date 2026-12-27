@@ -203,3 +203,88 @@ test('ten-turn cold replay leaves native typing intact and background anchors av
   }),true);
   assert.equal(await input.inputValue(),'cold-replay');
 });
+
+test('completed turns show only the main answer by default, but keep navigation, decisions and failed runs',async t=>{
+  const blocks=[{kind:'text',id:'intro',text:'进度说明'},
+    {kind:'tool',id:'tool',name:'read',args:{},status:'done',result:'file'},
+    {kind:'subagent',id:'child',status:'done',agentType:'verify',description:'审查',summary:'子任务结果',childTurns:[]},
+    {kind:'text',id:'answer',text:'最终结论'}];
+  const turns=['done','running','error','incomplete'].map((status,i)=>({id:'r'+i,conversationId:'alpha',
+    userText:'问题 '+i,status,startedAt:'2026-12-24T00:00:00Z',endedAt:'2026-12-24T00:01:00Z',attachments:[],blocks}));
+  const {page}=await workbench(t,{turns});
+  const turn=page.locator('[data-turn-id="r0"]').first();
+  const toggle=turn.locator('.turn-steps');
+  assert.deepEqual((await turn.locator('.blocks > :visible').allTextContents()).map(x=>x.trim()),['最终结论']);
+  assert.equal(await turn.locator('.foot-meta').isVisible(),false);
+  for(const id of ['r1','r2']) assert.equal(await page.locator('[data-turn-id="'+id+'"] [data-block-id="intro"]').first().isVisible(),true);
+  await toggle.click();
+  assert.equal(await turn.locator('[data-block-id="intro"]').isVisible(),true);
+  assert.equal(await turn.locator('.foot-meta').isVisible(),true);
+  await toggle.click();
+  assert.equal(await page.evaluate(()=>H.focusTurnBlock('r0','intro')),true);
+  assert.equal(await turn.locator('[data-block-id="intro"]').isVisible(),true);
+  assert.equal(await page.locator('[data-turn-id="r3"] .turn-steps').first().getAttribute('aria-expanded'),'false');
+});
+
+test('conversation outline previews and bookmarks real turn IDs, pages backwards and keeps the unsent draft',async t=>{
+  const turns=Array.from({length:203},(_,i)=>({id:'outline-'+i,conversationId:'alpha',userText:'我的问题 '+i,
+    status:'done',attachments:[],blocks:[{id:'answer',kind:'text',text:'回答 '+i}]}));
+  const {page,input,sends}=await workbench(t,{turns});
+  await input.fill('草稿');
+  const ticks=page.locator('.turn-tick');
+  assert.equal(await ticks.count(),203);
+  assert.equal(await page.locator('#chat [data-turn-id="outline-0"]').count(),0);
+  await ticks.first().hover();
+  await page.locator('.turn-peek').waitFor({state:'visible',timeout:2500});
+  assert.equal(await page.locator('.turn-visit strong').innerText(),'我的问题 0');
+  assert.equal(await page.locator('.turn-visit span').innerText(),'回答 0');
+  await page.locator('.turn-save').click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('vernier.turnMarks.v1.alpha')),'["outline-0"]');
+  await page.locator('.turn-visit').click();
+  assert.equal(await page.locator('#chat [data-turn-id="outline-0"]').count(),1);
+  assert.equal(await input.inputValue(),'草稿');
+  assert.equal(sends().length,0);
+  await ticks.first().focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('.turn-visit strong').innerText(),'我的问题 1');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.turn-peek').isVisible(),false);
+  await page.evaluate(()=>H.actions.open('beta'));
+  assert.equal(await ticks.count(),0);
+  await page.evaluate(()=>H.actions.open('alpha'));
+  assert.equal(await page.locator('.turn-tick.marked').count(),1);
+});
+
+test('narrow sidebar keeps summaries and blockers on one line, with full keyboard and pointer previews',async t=>{
+  const {page}=await workbench(t,{turns:[]});
+  const summary='梳理项目结构 · 优化数据的处理';
+  await page.evaluate(summary=>{
+    const c=H.state.convs.get('alpha');
+    H.state.convs.set('alpha',{...c,sidebarTitle:summary,assessment:{verification:'unverified',blocked:2,delivered:false,reasons:['PowerShell']}});
+    H.sidebar.render();
+  },summary);
+  const row=page.locator('#conv-list .conv[data-id="alpha"]').first();
+  await row.waitFor();
+  for(const size of [11,14,20]){
+    await page.evaluate(n=>document.documentElement.style.setProperty('--ui-font-size',n+'px'),size);
+    assert.ok(await row.evaluate(el=>{
+      const title=el.querySelector('.conv-title'),badge=el.querySelector('.conv-status');
+      return title.clientWidth>30 && getComputedStyle(title).whiteSpace==='nowrap'
+        && title.clientHeight<=Math.ceil(parseFloat(getComputedStyle(title).lineHeight))
+        && Math.abs(title.getBoundingClientRect().y-badge.getBoundingClientRect().y)<10 && el.scrollWidth<=el.clientWidth+1;
+    }));
+  }
+  const preview=page.locator('.conv-preview');
+  await row.hover();
+  await preview.waitFor();
+  assert.ok((await preview.textContent()).includes(summary));
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state:'hidden'});
+  await page.mouse.move(1,1);
+  await page.keyboard.press('Tab');
+  await row.focus();
+  await preview.waitFor();
+  assert.match(await preview.textContent(),/受阻 2 项/);
+  await page.keyboard.press('Tab');
+  await preview.waitFor({state:'hidden'});
+});

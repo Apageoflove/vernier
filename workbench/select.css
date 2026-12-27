@@ -28,7 +28,7 @@
 .h-select-btn .hs-icon { display: inline-grid; place-items: center; flex: none; color: var(--text-3); }
 .h-select-btn .hs-icon .ic { width: 14px; height: 14px; }
 .h-select-btn .hs-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.h-select-btn .hs-label.placeholder { color: var(--text-4); }
+.h-select-btn .hs-label.placeholder { color: var(--text-3); }
 .h-select-btn .hs-chev { flex: none; width: 14px; height: 14px; color: var(--text-3); transition: transform var(--dur) var(--ease); }
 .h-select-btn[aria-expanded=true] .hs-chev { transform: rotate(180deg); }
 /* chip-style trigger for the composer bar */
@@ -46,14 +46,14 @@
 .hs-search .ic { width: 14px; height: 14px; }
 .hs-search input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--text); font-size: var(--fs-caption); }
 .hs-search input:focus, .hs-search input:focus-visible { outline: none; border: 0; box-shadow: none; }
-.hs-search input::placeholder { color: var(--text-4); }
+.hs-search input::placeholder { color: var(--text-3); opacity: 1; }
 .hs-options { overflow-y: auto; min-height: 0; padding: 1px; overscroll-behavior: contain; }
 .hs-group { padding: 8px 8px 3px; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-3); letter-spacing: .02em; }
 .hs-group:first-child { padding-top: 4px; }
 .hs-option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 9px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-caption); cursor: pointer; user-select: none; scroll-margin: 4px; }
 .hs-option[data-active] { background: color-mix(in srgb, var(--brand) 14%, var(--surface-overlay)); }
 .hs-option[aria-selected=true] { font-weight: var(--fw-semibold); }
-.hs-option[aria-disabled=true] { color: var(--text-4); cursor: not-allowed; }
+.hs-option[aria-disabled=true] { color: var(--text-3); cursor: not-allowed; }
 .hs-option .hs-oicon { display: inline-grid; place-items: center; flex: none; width: 18px; color: var(--text-3); }
 .hs-option .hs-oicon .ic { width: 15px; height: 15px; }
 .hs-option .hs-otext { flex: 1; min-width: 0; display: flex; flex-direction: column; }

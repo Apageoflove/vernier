@@ -1,12 +1,12 @@
 export type VoiceSettings={
-  endpoint:string;vocabulary:string;dictionary:string;shortcut:string;hold:boolean;autoSend:boolean;clean:boolean;polish:boolean;
+  protocol:'dashscope'|'transcriptions';model:string;endpoint:string;vocabulary:string;dictionary:string;shortcut:string;hold:boolean;autoSend:boolean;clean:boolean;polish:boolean;
   monthly:boolean;price:number;limit:number;offset:number;expires:string;warn:number;critical:number;stop:boolean;
   disfluency_removal_enabled:boolean;punctuation_prediction_enabled:boolean;semantic_punctuation_enabled:boolean;
   inverse_text_normalization_enabled:boolean;heartbeat:boolean;
 };
 export type Usage={seconds:number;bytes:number;calls:number;estimated:number;successes:number;timeouts:number;failures:number};
 export type VoiceView={settings:VoiceSettings;mask:string;source:string;canImport:boolean;fingerprint:string;model:string;
-  today:Usage;week:Usage;month:Usage;total:Usage;billable:number;estimatedCny:number;period:string;remaining:number;used:number;expired:boolean;
+  today:Usage;week:Usage;month:Usage;total:Usage;billable:number;estimatedCny:number|null;period:string;remaining:number;used:number;expired:boolean;
   recent:{started:number;ended:number;bytes:number;firstMs:number|null;official:number|null;state:string;clientSeconds:number}[]};
 export type VoiceEvent={id:string;type:'ready'|'partial'|'final'|'finishing'|'done'|'error'|'warn';message?:string;text?:string;code?:string};
 export type VoiceBridge={

@@ -70,10 +70,81 @@ export function diffPairs(text:string){
 /** Siblings share an owner. Only actual child blocks nest under another execution.
  * Untimed plan items give us order, never evidence of a dependency or wall time. */
 type Activity={id?:string;kind?:string;name?:string;status?:string;text?:string;agentType?:string;description?:string;
-  args?:{command?:string;id?:string};command?:string;modelId?:string;startedAt?:string;endedAt?:string;exitCode?:number;
+  change?:{path?:string};args?:{command?:string;id?:string;path?:string};command?:string;modelId?:string;startedAt?:string;endedAt?:string;exitCode?:number;
   result?:string;summary?:string;childTurns?:Activity[]};
-type Branch={id:string;title:string;hint:string;status:string;info:string;item:Activity;children:Branch[]};
-export function runtimeTree(items:Activity[],steps:Activity[],jobs:Activity[]){
+export type TraceRow={id:string;conversationId:string;project:string;title:string;answer:string;startedAt:string;status:string;branch:string;state:string;parentBranch?:string|null;parent?:string|null;files:string[];count:number;clipped?:boolean};
+export function fileKey(project:string,name:unknown){
+ if(typeof name!=='string'||!name||!project)return '';
+ const win=/^[a-z]:[\\/]/i.test(project);
+ const clean=(s:string)=>(win?s.toLowerCase().replaceAll('\\','/'):s).replace(/\/+/g,'/').replace(/\/$/,'');
+ const base=clean(project),path=clean(name);
+ if(!base||/^[a-z]+:\/\//i.test(name)||path.split('/').includes('..'))return '';
+ const rel=path.startsWith('/')||/^[a-z]:/i.test(path)?(path.startsWith(base+'/')?path.slice(base.length+1):''):path;
+ return rel.split('/').filter(p=>p&&p!=='.').join('/');
+}
+function fileOf(item:Activity){
+ return item.kind==='tool'&&['edit','write','read'].includes(item.name||'')?item.args?.path:undefined;
+}
+export function traceRow(t:{id:string;conversationId:string;userText?:string;startedAt?:string;status?:string;undone?:boolean;versionOf?:string;parentTurnId?:string|null;blocks:Activity[]},project:string,branch='',state=''):TraceRow{
+ const files=new Set<string>();
+ let count=0,answer='';
+ function visit(list:Activity[],child=false){
+   for(const item of list){
+     if(item.kind==='tool')count++;
+     if(!child&&item.kind==='text'&&item.text?.trim())answer=item.text.trim().slice(0,220);
+     const name=item.kind==='change'?item.change?.path:fileOf(item);
+     if(typeof name==='string'&&!['failed','denied','error','killed'].includes(item.status||''))files.add(name);
+     if(item.childTurns)visit(item.childTurns,true);
+   }
+ }
+ visit(t.blocks);
+ return {id:t.id,conversationId:t.conversationId,project,title:t.userText?.slice(0,150)||'',answer,branch,state,
+   startedAt:t.startedAt||'',status:t.undone?'undone':t.status||'',parent:t.versionOf||t.parentTurnId,files:[...files],count};
+}
+/** Only link to earlier evidence. A shared path is a revisit, not proof of a dependency or a successful fix. */
+export function traceLinks(rows:TraceRow[]){
+ const previous=new Map<string,number>(),ids=new Map<string,number>();
+ return rows.map((row,index)=>{
+   const seen=new Map<number,string[]>();
+   const parent=row.parent?ids.get(row.parent):undefined;
+   const keys=new Set(row.files.map(path=>fileKey(row.project,path)).filter(Boolean));
+   for(const path of keys){
+     const from=previous.get(path);
+     if(from!==undefined) {
+       const paths=seen.get(from)??[];paths.push(path);seen.set(from,paths);
+     }
+     if(row.status!=='undone')previous.set(path,index);
+   }
+   ids.set(row.id,index);
+   if(parent!==undefined&&!seen.has(parent))seen.set(parent,[]);
+   return [...seen].sort(([a],[b])=>b-a).map(([from,paths])=>({from,paths,explicit:parent===from}));
+ });
+}
+type TreeOptions={flow?:boolean;expanded?:Set<string>;reveal?:Set<string>;project?:string};
+type Branch={group?:boolean;open?:boolean;id:string;title:string;hint:string;status:string;info:string;item:Activity;children:Branch[]};
+export function runtimeTree(items:Activity[],steps:Activity[],jobs:Activity[],options:TreeOptions={}){
+ // Fold only uninterrupted successes under the same owner. Never hide running or rejected work.
+ function fold(nodes:Branch[]):Branch[]{
+   const result:Branch[]=[];
+   let batch:Branch[]=[];
+   function flush(){
+     if(batch.length<4){result.push(...batch);batch=[];return;}
+     const id='group/'+batch[0]!.id,open=!!options.expanded?.has(id);
+     const counts=new Map<string,number>();
+     for(const b of batch)counts.set(b.item.name||'工具',(counts.get(b.item.name||'工具')||0)+1);
+     const summary=[...counts].map(([name,n])=>name+' × '+n).join(' · ');
+     const exposed=open?batch:batch.filter(b=>options.reveal?.has(fileKey(options.project||'',fileOf(b.item))));
+     result.push({id,title:(open?'收起 ':'展开 ')+batch.length+' 次工具调用',status:'done',hint:summary,
+       item:{kind:'group',name:'工具组',endedAt:batch.at(-1)?.item.endedAt},info:summary,children:[],group:true,open},...exposed);
+     batch=[];
+   }
+   for(const n of nodes){
+     if(n.item.kind==='tool'&&!n.children.length&&['done','completed'].includes(n.status)&&n.item.name!=='background_shell')batch.push(n);
+     else{flush();result.push(n);}
+   }
+   flush();return result;
+ }
+
  const groups:{title:string;count:string;nodes:Branch[]}[]=[];
  function add(title:string,nodes:Branch[],count=String(nodes.length)){
    if(nodes.length)groups.push({title,count,nodes});
@@ -81,18 +152,19 @@ export function runtimeTree(items:Activity[],steps:Activity[],jobs:Activity[]){
  function block(item:Activity,key:string,model=''):Branch{
    const role=item.agentType||item.name||'子任务';
    const cmd=item.args?.command||item.command;
-   const title=cmd||item.description||role;
+   const title=cmd||item.description||fileOf(item)||role;
    const hint=title===role?item.modelId||model:role;
    const info=[cmd||item.description,item.summary||item.result||item.text].filter(Boolean).join('\n');
    return {id:key,title,hint,status:item.status||'',info,item,
-    children:(item.childTurns??[]).filter(c=>['tool','subagent'].includes(c.kind||'')).map((c,i)=>block(c,key+'/'+(c.id||i),item.modelId||model))};
+    children:fold((item.childTurns??[]).filter(c=>['tool','subagent'].includes(c.kind||'')).map((c,i)=>block(c,key+'/'+(c.id||i),item.modelId||model)))};
  }
  const done=items.filter(i=>i.status==='completed').length;
  add('计划步骤',items.map((item,i)=>({id:'plan/'+i,title:item.text||'步骤',hint:'步骤 '+String(i+1).padStart(2,'0'),
   status:item.status||'pending',info:'',item,children:[]})),done+'/'+items.length);
  const calls=steps.map((s,i)=>block(s,'call/'+(s.id||i)));
  add('子代理',calls.filter(c=>c.item.kind==='subagent'));
- add('工具执行',calls.filter(c=>c.item.kind!=='subagent'&&c.item.name!=='background_shell'));
+ const tools=calls.filter(c=>c.item.kind!=='subagent'&&c.item.name!=='background_shell');
+ add('工具执行',fold(tools),String(tools.length));
  const background=calls.filter(c=>c.item.name==='background_shell');
  const processes=jobs.map(job=>{
   const n=block(job,'process/'+job.id);
@@ -107,7 +179,7 @@ export function runtimeTree(items:Activity[],steps:Activity[],jobs:Activity[]){
  // Split only at the root. Sibling steps share an owner, never a fabricated sequence.
  // Allocate one row per leaf and place each parent at the centre of its own subtree.
  const nodeW=218,nodeH=76,rootW=256,step=326,pad=44;
- const side=(index:number)=>groups.length>1&&index===0?-1:1;
+ const side=(index:number)=>!options.flow&&groups.length>1&&index===0?-1:1;
  const depth=(n:Branch):number=>1+Math.max(0,...n.children.map(depth));
  const rows=(n:Branch):number=>n.children.length?n.children.reduce((k,c)=>k+rows(c),0):1;
  const lanes=(dir:number)=>groups.filter((_,i)=>side(i)===dir).flatMap(g=>g.nodes);
@@ -136,4 +208,114 @@ export function runtimeTree(items:Activity[],steps:Activity[],jobs:Activity[]){
    return {...group,points};
  });
  return {width,height,rootX,rootY,branches};
+}
+
+
+type RunTree=ReturnType<typeof runtimeTree>;
+type LineKind='main'|'branch'|'merge'|'checkout'|'sequence'|'parent'|'revisit';
+type Line={kind:LineKind;path:string;from:string;to:string;hint?:string};
+
+/** Keep the project spine, session order and evidence separate. A fork/merge joins
+ * checkout rails, never a guessed task or commit. Rows reserve their own detail height. */
+export function connectedRuns(rows:TraceRow[],links:ReturnType<typeof traceLinks>,focus:number,active:RunTree,
+  previews:Map<string,RunTree>=new Map(),overview=false){
+ const lines:Line[]=[],tracks=new Map<string,{first:number;last:number;x:number}>(),prior=new Map<string,number>();
+ const multiple=rows.length>1||rows.some(row=>row.branch);
+ const line=(kind:LineKind,path:string,from='',to='',hint='')=>lines.push({kind,path,from,to,hint});
+ const main=32;
+ // Worktrees occupying non-overlapping spans can reuse the same rail.
+ rows.forEach((r,i)=>{
+   if(!r.branch)return;
+   const track=tracks.get(r.branch);
+   if(track)track.last=i;
+   else tracks.set(r.branch,{first:i,last:i,x:0});
+ });
+ // Reserve a parent's lane through its children's junctions, even if the
+ // parent's most recent turn predates every recorded child. Bound corrupt cycles.
+ const ranges=new Map([...tracks].map(([name,t])=>[name,{first:t.first,last:t.last}]));
+ for(const track of tracks.values()){
+   const visited=new Set<string>();
+   let parent=rows[track.first]?.parentBranch;
+   while(parent&&!visited.has(parent)){
+     visited.add(parent);
+     const range=ranges.get(parent);
+     if(!range)break;
+     range.first=Math.min(range.first,track.first);range.last=Math.max(range.last,track.last);
+     parent=rows[tracks.get(parent)!.first]?.parentBranch;
+   }
+ }
+ const ends:number[]=[];
+ for(const [name,track] of [...tracks].sort(([a],[b])=>ranges.get(a)!.first-ranges.get(b)!.first)){
+   const range=ranges.get(name)!;
+   let slot=ends.findIndex(end=>end<range.first);
+   if(slot<0)slot=ends.length;
+   ends[slot]=range.last;
+   track.x=main+24*(slot+1);
+ }
+ let width=0,cursor=multiple?36:0,detailEnd=cursor;
+ const cards=rows.map((row,index)=>{
+   const current=index===focus;
+   const tree=overview?undefined:current?active:previews.get(row.id);
+   const lane=tracks.get(row.branch)?.x??main;
+   const x=multiple?main+24*ends.length+54+(row.branch?34:0):active.rootX;
+   const span=multiple?Math.max(120,(tree?.height??0)-32):active.height;
+   // The summary lane can sit next to a large tree. Only expanded trees
+   // compete for the detail lane, so the previous prompts stay in view.
+   const cy=multiple?Math.max(cursor+60,tree?detailEnd+span/2:0):span/2,y=cy-38;
+   if(tree)detailEnd=cy+span/2;
+   const dx=x-(tree?.rootX??0),dy=y-(tree?.rootY??0);
+   width=Math.max(width,tree?dx+tree.width:x+304);
+   cursor=multiple?cy+60:span;
+   return {row,index,current,tree,dx,dy,x,y,cy,lane};
+ });
+ for(let i=cards.length-2;i>=0;i--){
+   const card=cards[i]!;
+   if(!card.tree){card.cy=cards[i+1]!.cy-120;card.y=card.cy-38;}
+ }
+ const first=cards[0],last=cards.at(-1);
+ if(multiple&&first&&last){
+   line('main','M'+main+' '+(first.cy-48)+' V'+(last.cy+48));
+   for(const [name,track] of tracks){
+     const start=cards[track.first]!,end=cards[track.last]!,x=track.x;
+     const parent=start.row.parentBranch;
+     const target=parent===null?undefined:parent?tracks.get(parent)?.x:main;
+     if(target!==undefined&&target!==x){
+       line('branch',`M${target} ${start.cy-48} Q${x} ${start.cy-48} ${x} ${start.cy-14}`,parent||'',name);
+       if(end.row.state==='merged')line('merge',`M${x} ${end.cy+14} Q${x} ${end.cy+48} ${target} ${end.cy+48}`,name,parent||'');
+     }
+     const range=ranges.get(name)!;
+     const top=range.first===track.first?start.cy-14:cards[range.first]!.cy-48;
+     const bottom=range.last===track.last?end.cy+14:cards[range.last]!.cy+48;
+     line('checkout',`M${x} ${top} V${bottom}`,name,name);
+   }
+   for(const card of cards){
+     const {row,index,lane,x,y,cy}=card;
+     line('checkout',`M${lane} ${cy} H${x}`,row.branch,row.id);
+     const prev=prior.get(row.conversationId);
+     if(prev!==undefined){
+       const source=cards[prev]!,sx=source.x+128;
+       const path=prev===index-1?`M${sx} ${source.y+76} V${y}`
+        :`M${source.x} ${source.cy+16} H${lane+10} V${cy-16} H${x}`;
+       line('sequence',path,source.row.id,row.id);
+     }
+     prior.set(row.conversationId,index);
+     for(const link of links[index]??[]){
+       const source=cards[link.from];
+       if(!source)continue;
+       // Limit file arcs to the selected turn and its neighbours. Explicit parents always remain.
+       if(!link.explicit&&index!==focus&&link.from!==focus)continue;
+       const port=10+(link.from%3)*6;
+       const sy=source.cy+26,ty=cy-26;
+       line(link.explicit?'parent':'revisit',
+        `M${source.x} ${sy} H${port+10} q-10 0 -10 10 V${ty-10} q0 10 10 10 H${x}`,
+        source.row.id,row.id,link.paths.join(' · '));
+     }
+   }
+ }
+ const selected=cards[focus];
+ const dx=selected?.dx??0,dy=selected?.dy??0;
+ const branches=overview?[]:active.branches.map(group=>({...group,
+   points:group.points.map(p=>({...p,x:p.x+dx,y:p.y+dy}))}));
+ return {cards,lines,branches,dx,dy,width:width||active.width,height:first?Math.max(cursor,detailEnd)+(multiple?36:0):active.height,
+   rootX:selected?.x??active.rootX,rootY:selected?.y??active.rootY};
 }

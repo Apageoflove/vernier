@@ -56,19 +56,24 @@ export function openChatStore(runtime: string): ChatStore {
   const putTurn = db.prepare('INSERT INTO turns (id, conversation_id, started_at, json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json');
   // Match listTurns transcript order before looking at the result, so a newer incomplete turn masks an older done turn.
   const prepareLatestVisibleResults = (single: boolean) => db.prepare(`
+    WITH visible AS (
+      SELECT MIN(rowid) AS first_id, MAX(rowid) AS latest_id FROM turns
+      WHERE CASE WHEN json_valid(json) THEN COALESCE(json_extract(json, '$.hidden'), 0) = 0 ELSE 0 END
+        ${single ? 'AND conversation_id = ?' : ''}
+      GROUP BY conversation_id
+    )
     SELECT conversation_id,
+      (SELECT substr(json_extract(first.json, '$.userText'),1,2048) FROM turns AS first
+        WHERE first.rowid=visible.first_id AND NOT coalesce(json_extract(first.json,'$.undone'),0)
+        AND json_extract(first.json,'$.withdrawnAt') IS NULL) AS opening,
+      substr(json_extract(json, '$.userText'),1,2048) AS latest,
       json_extract(json, '$.status') AS status,
       json_extract(json, '$.outcome') AS outcome,
       json_extract(json, '$.verification.state') AS verification,
       json_extract(json, '$.assessment') AS assessment,
       json_extract(json, '$.undone') AS undone,
       json_extract(json, '$.withdrawnAt') AS withdrawn_at
-    FROM turns WHERE rowid IN (
-      SELECT MAX(rowid) FROM turns
-      WHERE CASE WHEN json_valid(json) THEN COALESCE(json_extract(json, '$.hidden'), 0) = 0 ELSE 0 END
-        ${single ? 'AND conversation_id = ?' : ''}
-      GROUP BY conversation_id
-    )`);
+    FROM visible JOIN turns ON turns.rowid=visible.latest_id`);
   const allVisibleResults = prepareLatestVisibleResults(false);
   const oneVisibleResult = prepareLatestVisibleResults(true);
   const delFtsTurn = db.prepare('DELETE FROM chat_fts WHERE turn_id = ?');
@@ -101,11 +106,15 @@ export function openChatStore(runtime: string): ChatStore {
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
       });
     },
-    latestVisibleTurnResults(conversationId,assessments) {
+    latestVisibleTurnResults(conversationId,assessments,topics) {
       const rows = conversationId === undefined ? allVisibleResults.all() : oneVisibleResult.all(conversationId);
       const results = new Map<string, 'done' | 'error'>();
       for (const row of rows) {
         if (typeof row.conversation_id !== 'string') continue;
+        if(topics && typeof row.opening==='string') {
+          const latest=!row.undone && !row.withdrawn_at && typeof row.latest==='string' ? row.latest : '';
+          topics.set(row.conversation_id,{first:row.opening,latest});
+        }
         if(assessments && !row.undone && !row.withdrawn_at && typeof row.assessment==='string'){
           const item=parse<NonNullable<Turn['assessment']>>(row.assessment);
           if(item && typeof item.delivered==='boolean')assessments.set(row.conversation_id,item);
@@ -272,6 +281,7 @@ export function applySettingsPatch(base: ChatSettings, patch: unknown): ChatSett
   if (p.defaultModelId === null || typeof p.defaultModelId === 'string') next.defaultModelId = (p.defaultModelId as string | null) || null;
   pick(p.permission, ['ask', 'auto-edit', 'full', 'all'] as const, (v) => { next.permission = v; });
   pick(p.thinking, THINKING_LEVELS, (v) => { next.thinking = v; });
+  pick(p.language, ['zh-CN','en'] as const, v => { next.language = v; });
   pick(p.theme, ['system', 'light', 'dark'] as const, (v) => { next.theme = v; });
   pick(p.sendKey, ['enter', 'ctrl-enter'] as const, (v) => { next.sendKey = v; });
   pick(p.shell, ['powershell', 'bash'] as const, (v) => { next.shell = v; });

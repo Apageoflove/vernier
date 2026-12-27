@@ -1,18 +1,23 @@
 # VERNIER
 
-**[Windows x64 路由预览版 R6](https://github.com/Apageoflove/vernier/releases/tag/v0.1.2-r6-windows)** · [直连、额度和验收范围](docs/trutina-current-guide.md#r6-直连与额度)
+Windows 上的本地编程工作台。你可以在一段对话里推进任务，查看每轮文件差异和用量，在任务图中回到较早的步骤，并在核对快照后撤销改动。
 
-[Linux 工作台启动与测试](#linux-工作台)
+**[下载 Windows x64 预览版 R17](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip)** · [SHA-256](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip.sha256) · [发行说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows) · [稳定版下载](https://github.com/Apageoflove/vernier/releases/latest)
 
-VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里，你可以按对话轮次查看命令输出和文件差异，重新打开项目后继续上次的工作。
+[完整架构与验收手册](docs/architecture.md) · [版本边界](docs/release-r17.md) · [开发指南](docs/trutina-current-guide.md) · [离线评测](scripts/eval/README.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
 
-**[下载 Windows x64 免安装版](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)** · [发布记录](https://github.com/Apageoflove/vernier/releases) · [开发文档](docs/trutina-current-guide.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
+## R17 可以先试什么
+
+- **从上次工作继续。** 任务图连接同一会话的多个轮次、已登记的工作树和合并记录。展开折叠节点查看细节，缩小窗口时可最小化任务图。
+- **看清模型与成本。** Auto 按实际授权池筛选候选。点击运行说明查看主会话与子任务的选择依据。费用估算、授权预占和账单分开核对。
+- **边写边问。** Bot 在编程界面的右侧打开，主模型可以单独选。完成后的执行步骤默认收起。侧栏 Aa 可调字号，设置中切换中英文。
+- **核对再交付。** 查看产物、保存副本、审查变更并在撤销前检查冲突。历史回归脚本可以离线验证已修复的问题。
 
 ![VERNIER 桌面工作台，左侧为项目和会话列表，右侧为当前对话](docs/workbench.png)
 
 ## 快速开始
 
-1. 下载 `VERNIER-Windows-x64.zip`，将整个压缩包解压到可写目录。建议使用短路径，例如 `D:\Apps`。
+1. 下载 `VERNIER-Windows-x64-R17.zip` 并核对同名 SHA-256 文件，将整个压缩包解压到可写目录。建议使用短路径，例如 `D:\Apps`。
 2. 双击 `VERNIER.exe`。保留同目录下的 DLL 和 `resources` 文件夹。
 3. 点击左下角的设置按钮，进入 **模型 → 自定义服务商**。添加服务地址，按需填写 API Key，选择默认模型。
 4. 点击 **选择项目文件夹**，打开本地项目并新建对话。
@@ -39,6 +44,8 @@ VERNIER 是一款面向 Windows 的本地编程工作台。在同一个窗口里
 ## 从源码运行
 
 ### Linux 工作台
+
+以下命令针对独立的 Linux R2 分支。R17 的 Windows 包不能用于 Linux。
 
 使用 Bash、Git、Node.js 24.16 或更高版本以及 npm。这里启动浏览器工作台，页面顶部的 Windows 压缩包只适用于 Windows。建议先在用户主目录中用一个空目录试跑。
 
@@ -75,10 +82,12 @@ HARNESS_DATA_ROOT="$HOME/vernier-r2/data" node src/cli.ts workbench
 
 ### Windows 工作台
 
+发布包使用 0.1.15。仓库保留与离线工具固定摘要一致的开发配方 0.1.0，直接运行源码不会变更已安装的桌面版。
+
 开发环境需要 Node.js 24.16 或更高版本、npm 和 Git。在 Windows PowerShell 中进入一个新的、可写的非系统盘目录，执行以下命令。
 
 ```powershell
-git clone --branch codex/vernier-r2-linux https://github.com/Apageoflove/vernier.git
+git clone --branch codex/vernier-r17-windows https://github.com/Apageoflove/vernier.git
 Set-Location vernier
 npm install --global --prefix "..\pi-agent\npm-global" --ignore-scripts "@earendil-works/pi-coding-agent@1.6.0"
 $env:HARNESS_DATA_ROOT = Join-Path $PWD ".local"

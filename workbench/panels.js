@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   const H = window.H, h = H.h, S = H.state, fmt = H.fmt, icon = H.icon;
-  const TABS = ['changes', 'files', 'agents', 'todo', 'research'];
+  // Keep keyboard traversal in visual order as the inspector gains panes.
+  const TABS = [...document.querySelectorAll('.panel-tabs [data-tab]')].map(b=>b.dataset.tab);
   let tab = TABS.includes(localStorage.getItem('zh.v2.tab')) ? localStorage.getItem('zh.v2.tab') : 'changes';
   let raf = 0, agentFocus = null;
   const sig = { changes: '', agents: '', todo: '' };
@@ -19,7 +20,94 @@
     if (button.textContent !== label) button.textContent = label;
   }
 
+  function initSite() {
+    const form=$('site-form'),address=$('site-address'),surface=$('site-surface'),message=$('site-state'),outside=$('site-external');
+    if(!form)return;
+    const desktop=window.harnessDesktop;
+    const tr=(zh,en)=>document.documentElement.lang==='en'?en:zh;
+    const button=action=>form.querySelector('[data-site="'+action+'"]');
+    let active=false,serial=0,frame=0,last='';
+    function bounds(){
+      if(tab!=='site'||!H.layout.rightOpen()||!surface.offsetWidth||document.querySelector('dialog[open]'))return null;
+      const {x,y,width,height}=surface.getBoundingClientRect();
+      // Unrelated hints elsewhere on screen must not blink the entire guest.
+      for(const popup of document.querySelectorAll(':popover-open')){
+        const r=popup.getBoundingClientRect();
+        if(r.right>x&&r.bottom>y&&r.left<x+width&&r.top<y+height)return null;
+      }
+      return {x:Math.round(x),y:Math.round(y),width:Math.floor(width),height:Math.floor(height)};
+    }
+    function place(){
+      frame=0;
+      if(!active)return;
+      const value=bounds(),sig=JSON.stringify(value);
+      if(sig!==last){last=sig;void desktop.site('bounds',value);}
+    }
+    function schedule(){if(active&&!frame)frame=requestAnimationFrame(place);}
+    new ResizeObserver(schedule).observe(surface);
+    // Chat streams mutate thousands of descendants but cannot move the panel.
+    const layoutObserver=new MutationObserver(schedule);
+    for(const el of [$('app'),$('panel'),$('pane-site')])
+      layoutObserver.observe(el,{attributes:true,attributeFilter:['hidden','class','style']});
+    new MutationObserver(schedule).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+    window.addEventListener('resize',schedule);
+    document.addEventListener('toggle',schedule,true);
+    function resetSite(){
+      serial++;
+      if(active)void desktop.site('close');
+      active=false;address.value='';last='';outside.hidden=true;outside.removeAttribute('href');
+      for(const b of form.querySelectorAll('[data-site]'))b.disabled=true;
+      message.textContent=tr('打开项目开发服务或 HTTPS 网页','Open a local server or HTTPS page');
+    }
+    window.addEventListener('harness:current-conversation',resetSite);
+    function updateUrl(value){
+      outside.href=value;outside.hidden=false;
+      if(document.activeElement!==address)address.value=value;
+    }
+    desktop?.onSiteState?.(state=>{
+      if(!active)return;
+      updateUrl(state.url);
+      button('back').disabled=!state.back;button('forward').disabled=!state.forward;
+      message.textContent=state.status==='ready'?tr('隔离预览','Isolated preview'):tr('页面未能载入，可在浏览器中打开','Could not load. Try your browser.');
+    });
+    async function visit(value){
+      let url;
+      try{
+        const typed=value.trim();
+        url=new URL(/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(typed)?'http://'+typed:typed);
+        const local=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
+        if(url.username||url.password||url.origin===location.origin||!(url.protocol==='https:'||local&&url.protocol==='http:'))throw Error();
+      }catch{message.textContent=tr('请输入 HTTPS 或本机开发地址','Enter an HTTPS or localhost URL');return;}
+      if(active&&outside.href===url.href){address.value=url.href;return;}
+      const id=++serial;
+      if(active){active=false;await desktop.site('close');}
+      if(id!==serial)return;
+      updateUrl(url.href);address.value=url.href;
+      if(!desktop?.site){message.textContent=tr('内嵌预览需桌面版','Inline preview requires the desktop app');return;}
+      message.textContent=tr('正在打开…','Opening…');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      if(id!==serial)return;
+      active=true;last='';
+      const opened=await desktop.site('open',{url:url.href,bounds:bounds()}).catch(()=>false);
+      if(id!==serial)return;
+      active=opened;button('reload').disabled=button('close').disabled=!active;
+      if(!active)message.textContent=tr('无法内嵌，请使用浏览器打开','Open in your browser instead');
+      schedule();
+    }
+    form.onsubmit=e=>{e.preventDefault();void visit(address.value.trim());};
+    address.onfocus=()=>address.select();
+    for(const b of form.querySelectorAll('[data-site]'))b.onclick=()=>b.dataset.site==='close'?resetSite():desktop.site(b.dataset.site);
+    // Ordinary clicks open the side pane. Modifier-click preserves the external browser.
+    $('chat').addEventListener('click',event=>{
+      const link=event.target.closest('.md a[href]');
+      if(!desktop?.site||!link||event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return;
+      if(!/^https:\/\//i.test(link.getAttribute('href'))&&!/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(link.getAttribute('href')))return;
+      event.preventDefault();show('site');void visit(link.href);
+    });
+  }
+
   function init() {
+    initSite();
     for (const b of document.querySelectorAll('.panel-tabs [data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
     document.querySelector('.panel-tabs').addEventListener('keydown', e => {
       const current = TABS.indexOf(e.target.closest('[data-tab]')?.dataset.tab);
@@ -52,6 +140,7 @@
   }
 
   function show(name, { open = true } = {}) {
+    H.botDock?.hide(false);
     if (tab === 'files' && name !== tab) closePreview();
     tab = name;
     localStorage.setItem('zh.v2.tab', name);
@@ -76,7 +165,7 @@
     else if (tab === 'files') renderFiles();
     else if (tab === 'agents') renderAgents();
     else if (tab === 'research') renderResearch();
-    else renderTodo();
+    else if (tab !== 'site') renderTodo();
   }
 
   function emptyNote(text) { return h('div', { class: 'pane-empty', text }); }
@@ -856,6 +945,53 @@
   }
 
   function forgetUrl() { if (activeUrl) URL.revokeObjectURL(activeUrl); activeUrl = ''; }
+  // Relative references are resolved against the current project only, never the renderer origin.
+  function projectPath(value) {
+    const project=H.project()?.replaceAll('\\','/').replace(/\/+$/,'');
+    if(!project||!value||value.length>4000||/[\0\r\n]/.test(value))return '';
+    let path;
+    try { path=decodeURIComponent(value.split(/[?#]/)[0]).replaceAll('\\','/'); } catch { return ''; }
+    path=path.replace(/^file:\/\/\/(?=[A-Za-z]:)/i,'').replace(/^\/(?=[A-Za-z]:)/,'').replace(/^\.\/+/,'');
+    const absolute=path.startsWith('/')||/^[A-Za-z]:/.test(path);
+    if(absolute){
+      const normalize=s=>/^[A-Za-z]:/.test(s)?s.toLowerCase():s;
+      if(!normalize(path).startsWith(normalize(project)+'/'))return '';
+      path=path.slice(project.length+1);
+    }
+    if(/[:\0\r\n]/.test(path)||path.split('/').some(part=>!part||part==='.'||part==='..'))return '';
+    return path;
+  }
+
+  async function exportArtifact(path,view) {
+    const inScope=()=>view.conversationId===S.currentId&&view.project===H.project();
+    if(!view?.conversationId||!inScope())return;
+    const blob=await H.api.download({conversation:view.conversationId,path});
+    if(!inScope())return;
+    const name=path.split('/').pop();
+    if(window.harnessDesktop?.saveArtifact){
+      const bytes=await blob.arrayBuffer();
+      if(!inScope())return;
+      if(await window.harnessDesktop.saveArtifact(name, bytes))H.toast('已保存文件','success');
+      return;
+    }
+    const url=URL.createObjectURL(blob);
+    const anchor=h('a',{href:url,download:name});
+    anchor.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+
+  function openArtifact(raw,download=false) {
+    const path=projectPath(raw);
+    if(!path){H.toast('只可打开当前项目内的文件','error');return;}
+    if(download) {
+      const view={conversationId:S.currentId,project:H.project()};
+      void exportArtifact(path,view).catch(e=>H.toast(e.message,'error'));
+      return;
+    }
+    show('files');
+    if(filesView)void openFile(filesView,path);
+  }
+
   function closePreview() {
     previewSeq++;
     selected = '';
@@ -884,6 +1020,14 @@
       const file = staticHtml ? await H.api.explorer('html', { conversation: conversationId, path }) : await H.api.explorer('preview', { project, path });
       if (!current()) return;
       const actions = h('span', { class: 'preview-actions' });
+      if(conversationId)actions.append(h('button',{type:'button',class:'icon-btn xs',title:'下载副本','aria-label':'下载副本',
+        onclick:async event=>{
+          const button=event.currentTarget;
+          if(!current()||button.disabled)return;
+          button.disabled=true;
+          try{await exportArtifact(path,view);}catch(e){if(current())H.toast(e.message,'error');}
+          finally{button.disabled=false;}
+        }},icon('arrow-down')));
       const systemOpen = async mode => {
         if (!current()) return;
         try { await H.api.explorer('open', { project, path, mode }); } catch (e) { if (current()) H.toast(e.message, 'error'); }
@@ -933,6 +1077,42 @@
   }
   let agentDetailScope = '';
 
+  let releaseJumps;
+  // Watch the content as well as the pane. An expert card can expand or stream in place.
+  function watchAgentScroll(pane) {
+    releaseJumps?.();
+    const detail = pane.lastElementChild;
+    const jump = (end, label, text) => h('button', {
+      type: 'button', class: 'agent-jump', title: label, 'aria-label': label,
+      onclick() {
+        pane.scrollTop = end ? pane.scrollHeight : 0;
+        update();
+        if (this.hidden) (end ? up : down).focus({ preventScroll: true });
+      }
+    }, icon(end ? 'arrow-down' : 'arrow-up'), h('span', { text }));
+    const up = jump(false, '回到子代理顶部', '回顶部');
+    const down = jump(true, '跳到最新记录', '到末尾');
+    const nav = h('div', { class: 'agent-jumps', 'data-ui-label': 'true', hidden: true }, up, down);
+    pane.append(nav);
+    function update() {
+      // Do not let the controls themselves create an overflow after collapsing a report.
+      const overflow = pane.scrollHeight - nav.offsetHeight - pane.clientHeight;
+      nav.hidden = !pane.clientHeight || overflow <= 1;
+      up.hidden = nav.hidden || pane.scrollTop <= 1;
+      down.hidden = nav.hidden || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
+    }
+    const resize = new ResizeObserver(update);
+    resize.observe(pane);
+    resize.observe(detail);
+    pane.addEventListener('scroll', update, { passive: true });
+    releaseJumps = () => {
+      resize.disconnect();
+      pane.removeEventListener('scroll', update);
+      releaseJumps = null;
+    };
+    update();
+  }
+
   /** Match both turn and block when an agent is opened from a run or a chat card. */
   function renderAgents() {
     const pane = $('pane-agents');
@@ -951,6 +1131,8 @@
       const focused = pane.contains(document.activeElement);
       const back = agentBackButton();
       pane.replaceChildren(h('div', { class: 'pane-head' }, back, h('h2', { text: '子代理详情' })), H.renderBlock(block, ctx));
+      pane.scrollTop = 0;
+      watchAgentScroll(pane);
       if (focused) back.focus({ preventScroll: true });
       return;
     }
@@ -974,9 +1156,11 @@
           b.abilities?.length ? h('p', { class: 'agent-meta', text: agentRoute(b) }) : null,
           kids,
           b.summary ? h('div', { class: 'agent-final' }, h('div', { class: 'field-label', text: '结果' }), H.markdown(b.summary)) : null));
+      watchAgentScroll(pane);
       pane.scrollTop = scroll;
       return;
     }
+    releaseJumps?.();
     agentFocus = null;
     pane.replaceChildren(h('div', { class: 'pane-head' }, h('h2', { text: '子代理' }), items.length ? h('span', { class: 'pane-sub', text: items.length + ' 个' }) : null));
     if (!items.length) { pane.append(emptyNote('模型派出的子代理会出现在这里。')); return; }
@@ -1171,11 +1355,13 @@
     if (reviewTarget?.conversationId !== S.currentId) reviewTarget = null;
     discardFilesScope();
     discardChangesScope();
+    releaseJumps?.();
+    agentDetailScope = '';
     agentFocus = null;
     researchView = null;
     sig.changes = sig.agents = sig.todo = '';
     refresh();
   }
 
-  H.panels = { init, show, refresh, showChange, showTurnReview, clearTurnReview, showAgent, reset, closePreview, current: () => tab };
+  H.panels = { projectPath, openArtifact, init, show, refresh, showChange, showTurnReview, clearTurnReview, showAgent, reset, closePreview, current: () => tab };
 })();

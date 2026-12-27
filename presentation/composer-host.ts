@@ -16,7 +16,7 @@ type Settings=Options&{defaultModelId?:string;sendKey?:string;composer?:{whileRu
 export type Suggestion={name?:string;description?:string;template?:string;path?:string;kind?:string};
 export type Guidance={learning:boolean;routing:string;grants:Grant[];candidates:Grant[]};
 type Grant={id:string;tool:string;command:string};
-type Optimization={modelId:string;maxTokens:number;reason:string|null;text:string;
+type Optimization={modelId:string;maxTokens:number;reason:string|null;text:string|null;
   usage?:{totalTokens:number;input:number;cacheRead:number;cacheWrite:number;output:number}};
 export type Host={
   attach?:Pick<typeof import('./composer-media.ts'),'processImage'|'processVideo'>;

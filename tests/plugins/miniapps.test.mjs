@@ -94,6 +94,8 @@ test('the marketplace previews the unchanged Timezone Guard client with browser 
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const cards = page.locator('.market-card[data-plugin]');
     assert.ok(await cards.count() >= 14);
+    // Check the actual catalog, not just the absence of a branded image.
+    assert.equal(await page.locator('.market-card[data-plugin="minimax"]').count(), 0);
     for (const card of await cards.all()) {
       const id = await card.getAttribute('data-plugin');
       if (id === 'timezone-guard') continue;

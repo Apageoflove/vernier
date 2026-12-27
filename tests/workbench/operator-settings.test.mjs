@@ -169,7 +169,7 @@ test('bot setup separates channel availability, access lists and private Bunny s
   assert.match(text,/飞书 · 出错/);
   assert.match(text,/私聊可修改.*群聊只读/s);
   assert.match(text,/飞书已启用.*名单为空.*不接收.*Telegram 已关闭/s);
-  assert.match(text,/Bunny 空间.*已配对的私聊.*只读/s);
+  assert.match(text,/Bot 空间.*已配对的私聊.*只读/s);
   assert.doesNotMatch(text,/private-error|private-id/);
   assert.deepEqual(errors,[]);
 });

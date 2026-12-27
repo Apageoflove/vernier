@@ -458,7 +458,7 @@
       {/if}
     </div>
   {/if}
-  <textarea id="input" bind:this={input} rows="2" name="message" aria-label="消息输入" spellcheck="false" aria-controls="popup" placeholder={lock?'':running?'…':botMode?'Bunny   ·   Bot':'VERNIER   ·   @   /'}></textarea>
+  <textarea id="input" bind:this={input} rows="2" name="message" aria-label="消息输入" spellcheck="false" aria-controls="popup" placeholder={lock?'':running?'…':botMode?'Bot':'VERNIER   ·   @   /'}></textarea>
   <div class="composer-drop" id="composer-drop" aria-hidden="true" hidden={!drag}>{drag}</div>
   <ComposerToolbar bind:this={toolbar} {trigger} {botMode} phase={speech.phase} toggleVoice={()=>dictation?.toggle()} {H} {epoch} locked={!!lock} pending={sending} {running} {disabled} {sendTitle}
     {scope} {reason} {delivery} {undo} {chooseScope} {focus} {revert} {noteOwners} project={pickProject}

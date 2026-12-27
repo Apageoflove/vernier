@@ -274,6 +274,7 @@
           role: 'option', id: `${id}-o${i}`, 'aria-selected': it.value === value ? 'true' : 'false', 'aria-disabled': it.disabled ? 'true' : null,
         });
         o.dataset.index = String(i);
+        o.title = it.label;
         const ic = iconNode(it.icon);
         if (ic) { const s = el('span', 'hs-oicon'); s.append(ic); o.append(s); }
         const txt = el('span', 'hs-otext');
@@ -334,7 +335,6 @@
       openInstance = api;
       pop = el('div', 'h-select-list', { id: id + '-pop' });
       const themed = host.closest('[data-theme]');
-      if (themed) pop.dataset.theme = themed.getAttribute('data-theme');
       pop.dir = win.getComputedStyle(host).direction;
       list = el('div', 'hs-options', { role: 'listbox', id: id + '-list', tabindex: '-1' });
       const name = btn.getAttribute('aria-label');
@@ -352,7 +352,10 @@
       pop.append(list);
       // An open dialog or popover sits in the top layer above a popup portaled to <body>.
       const popover = host.closest(':popover-open');
-      (popover || host.closest('dialog[open]') || doc.body).append(pop);
+      const owner = popover || host.closest('dialog[open]') || doc.body;
+      // Inherit live theme changes. Only copy a scoped theme when leaving its subtree.
+      if (themed && !themed.contains(owner)) pop.dataset.theme = themed.getAttribute('data-theme');
+      owner.append(pop);
       btn.setAttribute('aria-expanded', 'true');
       buildList('');
       place();

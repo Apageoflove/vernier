@@ -1,17 +1,17 @@
 /* Workbench chrome uses shared tokens; the graph occupies a separate track, never reparenting the editor. */
 [data-presentation] #app #resize-left:not(:hover,:focus-visible,.dragging){background:linear-gradient(to right,var(--sidebar) 0 4px,var(--bg) 4px)}
-[data-presentation] #app kbd{border:0;background:none;box-shadow:none;opacity:.78;font:11px var(--font-sans)}
-[data-presentation] #sidebar .workspace-launchers button{background:none;border:0;box-shadow:none;color:var(--fg-subtle);font-size:12px}
+[data-presentation] #app kbd{border:0;background:none;box-shadow:none;opacity:.78;font:var(--fs-xs) var(--font-sans)}
+[data-presentation] #sidebar .workspace-launchers button{background:none;border:0;box-shadow:none;color:var(--fg-subtle);font-size:var(--fs-sm)}
 [data-presentation] #sidebar :is(.workspace-launchers button,.sidebar-destination):hover{background:var(--surface-hover)}
 [data-presentation] #sidebar .sidebar-foot{border-top:0;padding:8px 12px 12px}
 /* Preserve the app’s verified, warning and forced-colour styles on the build identity. */
 [data-presentation] #center .topbar{height:54px;padding-inline:clamp(8px,2cqi,22px);border:0;background:var(--bg);box-shadow:none}
-[data-presentation] #center #conv-title{font-size:15px;font-weight:570;letter-spacing:.01em}
+[data-presentation] #center #conv-title{font-size:var(--fs-md);font-weight:570;letter-spacing:.01em}
 [data-presentation] #center .workbench-view-tabs{background:none;border:0;border-radius:0;padding:0}
-[data-presentation] #center .workbench-view-tabs button{border:0;box-shadow:none;background:none;font-size:12px;color:var(--fg-subtle)}
+[data-presentation] #center .workbench-view-tabs button{border:0;box-shadow:none;background:none;font-size:var(--fs-sm);color:var(--fg-subtle)}
 [data-presentation] #center .workbench-view-tabs button[aria-selected=true]{color:var(--fg);background:var(--surface-hover)}
 [data-presentation] #center #composer-wrap{padding-bottom:14px;background:none}
-[data-presentation] #center #composer #input{font-size:15px;line-height:1.55;padding-inline:3px}
+[data-presentation] #center #composer #input{font-size:var(--fs-base);line-height:1.625;padding-inline:3px}
 
 [data-presentation] #chat .md{line-height:1.8}
 [data-presentation] #chat .md pre,[data-presentation] #app .detail-pre{border:1px solid var(--line);border-radius:10px;background:var(--panel);line-height:1.68}
@@ -84,7 +84,7 @@
  .graph-body{grid-template-columns:100%;grid-template-rows:minmax(0,1.25fr) minmax(0,1fr)}
  .graph-info{border-inline:0;border-top:1px solid var(--line);padding:12px 16px}
  .map-title{padding:12px 18px 0}
- .map-title h2{font-size:14px}
+ .map-title h2{font-size:var(--fs-base)}
 }
 @container (width < 810px){
  [data-presentation] #chat-view[data-studio=split]{padding-inline-end:0;padding-block-start:46vh}
@@ -106,19 +106,19 @@
 
 /* Give the conversation name priority over long checkout paths. */
 [data-presentation] #center #conv-title{flex:0 1 auto;min-width:min(44%,13em);max-width:76%}
-[data-presentation] #center #conv-project{flex:1 6 0;min-width:0;max-width:30em;font:12px/1.6 var(--font-sans);opacity:.82}
+[data-presentation] #center #conv-project{flex:1 6 0;min-width:0;max-width:30em;font:var(--fs-sm)/1.6 var(--font-sans);opacity:.82}
 [data-presentation] #center .user-bubble{background:var(--studio-tint);border:0;border-radius:14px 14px 4px 14px;padding:10px 16px}
 [data-presentation] #center .turn{margin-bottom:32px}
 [data-presentation] #center .md :is(pre,code){font-feature-settings:"calt" 0,"liga" 0}
-[data-presentation] #center .md pre code{font-size:calc(var(--fs-code) + .5px)}
+[data-presentation] #center .md pre code{font-size:var(--fs-code)}
 [data-presentation] #chat>.empty:not(.assistant-empty){background:none}
 [data-presentation] #chat .empty-hint kbd{font-weight:600}
 [data-presentation] #sidebar .conv[aria-current],[data-presentation] #sidebar .conv.active{background:var(--studio-tint);color:var(--primary)}
 [data-presentation] #automation-view .automation-section{box-shadow:none;border:0;padding:16px 0;background:none}
 [data-presentation] #automation-view :is(.automation-record,.automation-lane){box-shadow:none;background:var(--panel);border:0;border-radius:12px}
-[data-presentation] :is(#automation-view,#plugins-view) h1{font-size:24px;font-weight:590;letter-spacing:.02em}
+[data-presentation] :is(#automation-view,#plugins-view) h1{font-size:calc(var(--ui-font-size) + 10px);font-weight:590;letter-spacing:.02em}
 [data-presentation] #automation-view .mission-summary{background:var(--panel);border:0;padding:14px 16px;gap:28px;border-radius:12px}
-[data-presentation] #automation-view .mission-summary dd{font-size:19px;font-weight:550}
+[data-presentation] #automation-view .mission-summary dd{font-size:calc(var(--ui-font-size) + 5px);font-weight:550}
 [data-presentation] #plugins-view .market-results{grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr));gap:12px}
 [data-presentation] #plugins-view .market-card{border:1px solid var(--line);background:var(--card);border-radius:14px;box-shadow:none}
 [data-presentation] #plugins-view .market-card:not([open])>summary{min-height:104px;align-content:center;gap:7px}
@@ -162,7 +162,7 @@
  #chat-view[data-studio=split] .graph-body{grid-template-columns:minmax(0,41%) minmax(0,1fr);grid-template-rows:100%}
  #chat-view[data-studio=split] .map-title{padding:9px 12px 5px}
  #chat-view[data-studio=split] .map-title small{display:none}
- #chat-view[data-studio=split] .map-title h2{font-size:13px;-webkit-line-clamp:1}
+ #chat-view[data-studio=split] .map-title h2{font-size:var(--fs-caption);-webkit-line-clamp:1}
  #chat-view[data-studio=split] .map-world{width:100%!important;max-width:100%;height:auto!important;padding:0 9px 8px;margin:0}
  #chat-view[data-studio=split] .graph-info{border-inline-start:1px solid var(--line);border-top:0}
  #chat-view[data-studio=split] .map-world>svg{display:none}
@@ -175,7 +175,7 @@
  #center .topbar-actions{gap:3px}
  #center .graph-switch{margin:0}
  #center .graph-switch .promote{max-width:55px;overflow:hidden}
- #center .workbench-view-tabs button{font-size:11px;padding:2px 4px}
+ #center .workbench-view-tabs button{font-size:var(--fs-xs);padding:2px 4px}
  #chat-view[data-studio=split] .studio .graph-info{padding:8px}
  #chat-view[data-studio=split] .graph-node .from{display:none}
 }
@@ -183,7 +183,7 @@
 /* Keep the active route readable when secondary actions move into More. */
 [data-presentation] #composer .composer-bar .bar-left {flex:1 1 auto;min-width:0;width:auto}
 [data-presentation] #composer .composer-bar .bar-left > :is(#chip-model,#thinking-menu) {
- flex:0 1 auto;width:auto;min-width:46px;max-width:168px;gap:5px;padding:0 7px;font-size:12px;
+ flex:0 1 auto;width:auto;min-width:46px;max-width:168px;gap:5px;padding:0 7px;font-size:var(--fs-sm);
  font-weight:500;color:var(--fg);border-radius:8px;letter-spacing:0}
 [data-presentation] #composer .composer-bar .bar-left > #thinking-menu {flex:none;color:var(--fg-subtle);min-width:0}
 [data-presentation] #composer .route-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -194,16 +194,16 @@
 [data-presentation] #composer .effort-choices button:is(:hover,[aria-pressed=true]) {background:var(--studio-tint);color:var(--primary)}
 [data-presentation] #sidebar {border:0;background:var(--sidebar)}
 [data-presentation] #sidebar .search-box {border:0;background:color-mix(in srgb,var(--fg) 4%,transparent);padding-inline:9px}
-[data-presentation] #sidebar .projects-head {margin:14px 5px 5px;padding-inline:11px;color:var(--fg-subtlest);font-size:11px;letter-spacing:.06em}
+[data-presentation] #sidebar .projects-head {margin:14px 5px 5px;padding-inline:11px;color:var(--fg-subtlest);font-size:var(--fs-xs);letter-spacing:.06em}
 [data-presentation] #sidebar .group {border:0;padding:0 5px;margin:0 0 8px;background:none}
 [data-presentation] #sidebar .group-head {border:0;background:none;min-height:31px}
-[data-presentation] #sidebar .group-toggle {font-size:12px;font-weight:550;color:var(--fg-subtle);gap:6px}
+[data-presentation] #sidebar .group-toggle {font-size:var(--fs-sm);font-weight:550;color:var(--fg-subtle);gap:6px}
 [data-presentation] #sidebar .group-items {padding:0;margin:0;border:0}
-[data-presentation] #sidebar .group-count {background:none;font-size:10px;opacity:.7}
+[data-presentation] #sidebar .group-count {background:none;font-size:var(--fs-2xs);opacity:.7}
 [data-presentation] #sidebar .conv {min-height:33px;border:0;box-shadow:none;border-radius:8px;margin:2px 0;padding-inline:11px 8px;gap:6px}
 [data-presentation] #sidebar .conv.active {background:color-mix(in srgb,var(--primary) 12%,transparent);color:var(--fg)}
-[data-presentation] #sidebar .conv-title {font-size:13px;font-weight:430;line-height:1.55}
-[data-presentation] #sidebar .conv-time {font-size:10px;color:var(--fg-subtlest)}
+[data-presentation] #sidebar .conv-title {font-size:var(--fs-caption);font-weight:430;line-height:1.55}
+[data-presentation] #sidebar .conv-time {font-size:var(--fs-2xs);color:var(--fg-subtlest)}
 [data-presentation] #sidebar .conv-dot {width:5px;height:5px}
 [data-presentation] #sidebar .conv-dot.st-idle {opacity:0}
 [data-presentation] #sidebar .conv.unread .conv-dot {background:var(--primary);opacity:1}
@@ -218,9 +218,9 @@
 @media (pointer:coarse){[data-presentation] #sidebar .group-actions{opacity:1}}
 
 [data-presentation] .prompt-draft-dialog:has(#prompt-optimize-title) {width:min(630px,90vw);padding:23px 26px;border:1px solid var(--border);border-radius:18px;background:var(--card);color:var(--fg);box-shadow:0 24px 85px #070d213d}
-[data-presentation] .prompt-draft-dialog .intent-head {display:flex;align-items:center;justify-content:space-between;color:var(--primary);font-size:12px}
-[data-presentation] .prompt-draft-dialog .intent-share {display:flex;gap:8px;font-size:12px;align-items:center}
-[data-presentation] .prompt-draft-dialog .intent-history {font-size:12px;color:var(--fg-subtle);overflow-wrap:anywhere;margin-block:6px}
+[data-presentation] .prompt-draft-dialog .intent-head {display:flex;align-items:center;justify-content:space-between;color:var(--primary);font-size:var(--fs-sm)}
+[data-presentation] .prompt-draft-dialog .intent-share {display:flex;gap:8px;font-size:var(--fs-sm);align-items:center}
+[data-presentation] .prompt-draft-dialog .intent-history {font-size:var(--fs-sm);color:var(--fg-subtle);overflow-wrap:anywhere;margin-block:6px}
 [data-presentation] .prompt-draft-dialog textarea.input {line-height:1.65;background:var(--bg);border:1px solid var(--border);padding:10px 12px;border-radius:9px;font-family:var(--font-sans)}
 [data-presentation] .prompt-draft-dialog .modal-actions {position:static;background:var(--card);padding-block:6px}
 
@@ -249,3 +249,111 @@
 .studio .graph-history details summary{cursor:pointer}
 .studio .graph-history [role=status]{color:var(--fg-subtle)}
 .studio:has(.graph-history) .run-tools{max-width:calc(100% - 36px);flex-wrap:wrap}
+
+/* Keep the transcript interactive even when the full canvas is minimized. */
+[data-presentation] #chat-view[data-studio=mini]{padding-inline-end:0;padding-block-start:40px}
+[data-presentation] #chat-view[data-studio=mini] .studio{width:100%;height:40px;border:0}
+[data-studio=mini] .studio>:not(.graph-top),[data-studio=mini] .studio .graph-top>div:not(:first-child),[data-studio=mini] .graph-top small{display:none}
+[data-studio=mini] .studio .graph-top{position:static;min-height:40px;height:40px;padding:2px 10px}
+[data-studio=mini] .studio .graph-top>div:first-child{display:flex;flex:1;white-space:nowrap}
+.studio .mini-progress{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fg-subtle);font-weight:400}
+.studio .graph-top button.graph-min{font-size:19px;line-height:1;padding:0;background:var(--surface-hover);min-width:30px}
+.studio .graph-history{gap:6px;min-width:0;flex:none;padding:5px 10px}
+.studio .graph-history select{flex:1 1 120px;max-width:305px}
+.studio :is(.project-scope,.follow-run)[aria-pressed=true]{color:var(--fg);background:var(--selected)}
+.studio .trace-links{display:flex;position:relative;min-width:0;align-items:center;flex:none;overflow-x:auto;overscroll-behavior:contain;gap:8px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);scrollbar-width:thin}
+.studio .turn-node{position:absolute;width:256px;height:76px}
+.studio button.trace-stop{position:relative;display:grid;gap:3px;align-content:center;grid-template-columns:minmax(0,1fr);grid-template-rows:15px 19px 15px;
+ width:100%;height:100%;padding:9px 13px;text-align:left;border-radius:12px;background:var(--surface-2);border:1px solid var(--border-default);
+ color:var(--text-1);font-size:max(10px, calc(var(--ui-font-size) - 2.5px));box-shadow:var(--shadow-inset-top),var(--shadow-float)}
+.studio .turn-node:has(.expand-turn) .trace-stop{padding-right:38px}
+.studio button.trace-stop>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;grid-column:1;grid-row:auto;line-height:inherit}
+.studio button.trace-stop>strong{font-size:13px;line-height:19px;font-weight:580}
+.studio button.trace-stop>span,.studio button.trace-stop>small,.studio .trace-links{font-size:11.5px;color:var(--text-2);line-height:15px}
+.studio button.expand-turn{position:absolute;right:7px;top:24px;display:grid;place-items:center;width:28px;height:28px;font-size:18px;
+ padding:0;line-height:1;border:1px solid var(--line);background:var(--surface-3);border-radius:50%;color:var(--fg)}
+.studio button.trace-stop:hover,.studio button.expand-turn:hover{border-color:var(--text-2)}
+.live-world path.lineage{stroke:#659791;stroke-width:1.65}
+.live-world path.lineage:is([data-kind=branch],[data-kind=merge]){stroke:#829cd3;stroke-width:2}
+.live-world path.lineage[data-kind=sequence]{stroke:var(--text-2);stroke-width:1.3}
+.live-world path.lineage:is([data-kind=parent],[data-kind=revisit]){stroke:#c59545;stroke-dasharray:5 4}
+.live-world path.lineage[data-kind=parent]{stroke:#829cd3;stroke-dasharray:3 3}
+.live-world .turn-port{fill:var(--panel);stroke:#659791;stroke-width:2}
+.live-world .turn-port.current{fill:#659791;stroke:var(--surface-2)}
+.studio .map-toggle[aria-pressed=true]{background:var(--surface-3);color:var(--fg)}
+.studio .trace-stop i{display:inline-block;margin-right:5px;width:6px;height:6px;background:currentColor;border-radius:50%}
+.studio .trace-stop i[data-status=running]{background:#cb8d39}
+.studio .trace-stop i[data-status=done]{background:#63aa90}
+.studio button.trace-stop.related,.studio .live-box.revisited{border-color:#c59545}
+.studio button.trace-stop[aria-current=step]{background:color-mix(in srgb,#58af95 11%,var(--panel));border-color:#63aa90;color:var(--fg)}
+.studio .trace-links{white-space:nowrap;padding-block:3px}
+.studio .trace-links button{max-width:min(310px,85%);text-overflow:ellipsis;overflow:hidden;flex:none;color:var(--fg)}
+/* The first line is a flex row inside a grid. Without a zero minimum,
+   the longest tool summary expands the track beyond the fixed-size node. */
+.studio button.live-box{grid-template-columns:minmax(0,1fr);overflow:hidden}
+.studio button.live-box>span{min-width:0;overflow:hidden}
+.studio button.live-box>span>small{min-width:0;flex:1;text-align:end;overflow:hidden;text-overflow:ellipsis}
+.studio .live-box.fold{border-style:dashed;background:var(--panel)}
+.studio .live-box.fold[aria-expanded=true]{border-style:solid}
+@container graph (max-width:520px){
+ .studio .graph-top{gap:2px;padding-inline:6px}
+ .studio .graph-top>div:last-child{flex-wrap:wrap}
+ .studio .graph-top>div:first-child .facet{display:none}
+ .studio .zoom-strip{gap:2px;padding:3px}
+ .studio .zoom-strip button{padding-inline:5px;font-size:11px}
+}
+
+/* The rail and inspector frame one conversation surface. Keep classic mode independent. */
+html[data-presentation][data-theme=dark]{
+ --canvas:#1b1f2b;--surface-sidebar:#141823;--surface-panel:#171b26;--surface-2:#242937;--surface-overlay:#252b3b;
+ --text:#e5e9f3;--text-1:#e5e9f3;--text-2:#b7bfd3;--text-3:#99a3bc;
+ --fg:#e5e9f3;--fg-subtle:#b7bfd3;--fg-subtlest:#99a3bc;--line:#ffffff13;--border:#ffffff16;
+ --surface-hover:#ffffff0d;--fill-selected:#313952;--studio-tint:#303951;--bubble:#2a3144;--rail-accent:#bdc9ff;--rail-ink:#eef1ff;--rail-chip:#303956;
+}
+html[data-presentation][data-theme=light]{
+ --canvas:#fff;--surface-sidebar:#f3f5fa;--surface-panel:#f7f9fc;--surface-2:#fafbfe;--bubble:#eef2fc;
+ --rail-accent:#4158ae;--rail-ink:#263d90;--rail-chip:#e2e9ff;--studio-tint:#e7ecfa;
+}
+html[data-presentation] #app:not(.rail) #sidebar{
+ & .sidebar-top{height:52px;padding-block:8px}
+ & .brand-name{letter-spacing:.13em}
+ & #mode-switch{background:var(--surface-hover);padding:3px;border-radius:10px}
+ & #mode-switch [aria-checked=true]{background:var(--card);box-shadow:0 1px 3px #0002;color:var(--rail-accent)}
+ & #btn-new{background:var(--rail-chip);color:var(--rail-ink);border:0;justify-content:flex-start;box-shadow:none;border-radius:9px;padding-inline:12px;min-height:36px}
+ & #btn-new:hover{background:color-mix(in srgb,var(--rail-chip) 86%,var(--rail-accent))}
+ & #btn-new kbd{margin-left:auto;color:var(--rail-accent)}
+ & .sidebar-navigation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-block:2px;gap:1px}
+ & .sidebar-navigation .sidebar-destination{gap:8px;min-width:0;height:32px;padding-inline:10px;font-weight:450;font-size:var(--fs-sm);display:flex;align-items:center}
+ & .sidebar-navigation .sidebar-destination span[data-ui-label]{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+ & .sidebar-navigation .sidebar-destination > :last-child{display:none}
+ & .sidebar-navigation .sidebar-destination[hidden]{display:none}
+ & .search-box{background:var(--surface-hover);border:1px solid var(--line);border-radius:8px}
+ & .conv-list{margin-top:3px;border-top:1px solid var(--line);padding-top:8px}
+ & .conv.active{background:var(--studio-tint);color:var(--rail-ink)}
+ & .conv.active .conv-title{font-weight:540}
+ & .sidebar-foot{display:flex;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 14px 10px;gap:6px}
+ & .foot-actions{display:flex;width:100%;align-items:center;gap:4px}
+ & #btn-settings{order:-1;margin-right:auto;display:inline-flex;gap:7px;align-items:center;color:var(--fg);width:auto;padding-inline:6px;font-size:var(--fs-sm)}
+ & #build-fingerprint{margin-left:auto}
+}
+.settings-label{display:none}
+html[data-presentation] #app:not(.rail) #btn-settings .settings-label{display:inline}
+html[data-presentation] #app #center .topbar{background:var(--bg);border-bottom:1px solid var(--line);height:56px;align-items:center}
+html[data-presentation] #app #center .topbar-title:not(:has(.bunny-channel:not([hidden]))){display:grid;grid-template-columns:minmax(0,1fr);gap:3px;align-content:center}
+html[data-presentation] #app #center #conv-title{max-width:100%;line-height:1.35;font-weight:560}
+html[data-presentation] #app #center #conv-project{max-width:100%;font:var(--fs-xs)/1.25 var(--font-sans);color:var(--fg-subtlest)}
+html[data-presentation] #app #center #conv-project:empty{display:none}
+html[data-presentation] #app #center .workbench-view-tabs button[aria-selected=true]{color:var(--rail-accent);background:var(--studio-tint)}
+html[data-presentation] #app #center #composer{border:1px solid color-mix(in srgb,var(--fg) 14%,transparent);background:var(--card);border-radius:18px;box-shadow:0 4px 16px #0000000f}
+html[data-presentation] #app #center #composer:focus-within{border-color:color-mix(in srgb,var(--rail-accent) 60%,transparent)}
+html[data-presentation] #app #center #composer #btn-send:not(:disabled){background:var(--rail-accent);color:var(--bg);border-radius:50%}
+html[data-presentation] #app #panel .panel-tabs{height:56px;align-items:stretch;gap:0;padding-inline:7px}
+html[data-presentation] #app #panel .panel-tabs [role=tab]{padding:0 5px;height:auto;font-size:var(--fs-sm);border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--fg-subtle);background:none}
+html[data-presentation] #app #panel .panel-tabs [role=tab][aria-selected=true]{color:var(--rail-accent);border-color:currentColor;font-weight:550}
+html[data-presentation] #app #panel .panel-tabs [role=tab]:hover{background:var(--surface-hover)}
+html[data-presentation] #app #panel .panel-tabs .icon-btn{align-self:center}
+html[data-presentation] #app #file-preview .preview-head{flex-flow:row nowrap;gap:4px;min-height:40px}
+html[data-presentation] #app #file-preview .preview-name{min-width:0;flex:1}
+html[data-presentation] #app #file-preview .preview-head :is(.grow,.muted){display:none}
+html[data-presentation] #app #file-preview .preview-head :is(.preview-actions,button){flex:none}
+@media(max-height:660px){html[data-presentation] #app:not(.rail) #sidebar .sidebar-top{height:40px}}

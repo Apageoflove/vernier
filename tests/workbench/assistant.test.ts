@@ -10,6 +10,14 @@ const window: { H?: { assistantLogic?: any } } = {};
 new Function('window', source)(window);
 const A = window.H!.assistantLogic;
 
+test('review findings need attention even when the agent finished normally',()=>{
+  assert.ok(A.attention({kind:'subagent',status:'completed',verdict:'ISSUES'}));
+  assert.ok(A.attention({kind:'subagent',status:'killed'}));
+  assert.ok(A.attention({kind:'approval',decision:'pending'}));
+  assert.ok(!A.attention({kind:'subagent',status:'completed',verdict:'PASS'}));
+  assert.ok(!A.attention({kind:'approval',decision:'allow'}));
+});
+
 const c = (id: string, origin: string, extra: Record<string, unknown> = {}) => ({ id, origin, title: id, updatedAt: '2026-05-14T00:00:00Z', archived: false, ...extra });
 
 test('assistant list: in-app chats, digest and IM channels are grouped; coding and cron chats stay in coding mode', () => {
@@ -80,6 +88,7 @@ test('assistant snapshots reuse the article and keep one memory, handoff and con
   });
   await openWorkbench(page, `${server.url}/#key=${KEY}`);
   await page.click('#mode-switch [data-mode=assistant]');
+    await page.click('#bot-expand');
   await page.locator('.assistant-empty .suggest-item').first().click();
   assert.equal(await page.inputValue('#input'), '我今天在编程这边做了什么？还有什么没做完？');
   await page.click('#conv-list .conv[data-id=a1]');
@@ -146,12 +155,17 @@ test('mode switch: the sidebar swaps lists, bot chats are read-only mirrors, new
     await radios.nth(0).press('ArrowRight');
     assert.equal(await radios.nth(1).getAttribute('aria-checked'), 'true');
     assert.equal(await radios.nth(0).getAttribute('tabindex'), '-1');
+    assert.equal(await page.inputValue('#input'), 'coding draft');
+    assert.ok(await page.isVisible('#bot-dock'));
+    assert.doesNotMatch(await page.innerText('#bot-dock'),/Bunny/);
+    await page.click('#bot-expand');
     assert.equal(await page.inputValue('#input'), '');
     assert.match(await page.locator('#mode-switch').evaluate((el: Element) => getComputedStyle(el, '::before').transform), /^matrix\(1, 0, 0, 1, [1-9]/);
     await page.fill('#input', 'bot draft');
     await radios.nth(1).press('Home');
     assert.equal(await page.inputValue('#input'), 'coding draft');
     await page.click('#mode-switch [data-mode=assistant]');
+    await page.click('#bot-expand');
     assert.equal(await page.inputValue('#input'), 'bot draft');
     assert.equal(await page.getAttribute('html', 'data-mode'), 'assistant');
     list = await titles();

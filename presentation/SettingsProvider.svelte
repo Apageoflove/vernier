@@ -30,8 +30,13 @@
     try{const result=await H.api.normalizeProvider(raw,api);if(mine===seq)preview=result;}
     catch(e){if(mine===seq)previewError=message(e);}
   }
+  // Authorization is scoped to this account, protocol and endpoint, including credential headers.
+  function clearAuto(){
+    for(const row of data.models)delete row.autoBilling;
+  }
   /** Changing a connection cannot carry consent for native video to a new endpoint. */
   function address(value:string,delay=0){
+    clearAuto();
     data.baseUrl=value;data.nativeVideo=false;lastOk=false;dirty(true);void normalize(delay);
   }
   /** Preserve explicitly named gateways and manual choices when selecting a template. */
@@ -45,6 +50,7 @@
   }
   /** Preview each selected API format, turning off incompatible video support. */
   function format(api:string){
+    clearAuto();
     data.api=api;if(api!=='openai-completions')data.nativeVideo=false;lastOk=false;dirty(true);void normalize();
   }
   /** A manual add resolves metadata locally. Only an explicit list refresh requests discovery. */
@@ -87,7 +93,7 @@
     manual='';alias='';dirty(true);void discovery(false);
   }
   /** Search limits bulk selection to matches, including rows beyond the render cap. */
-  function bulk(value:boolean){for(const row of shown)row.selected=value;dirty(true);}
+  function bulk(value:boolean){for(const row of shown){row.selected=value;if(!value)delete row.autoBilling;}dirty(true);}
   /** Mark accepted edits as manual. Blank numeric values restore automatic metadata. */
   function numberValue(row:ModelRow,key:'contextWindow'|'maxOutputTokens',input:HTMLInputElement){
     if(!input.value){delete row[key];delete row.sources[key];}
@@ -133,7 +139,7 @@
     <div class="grid2">
       <div class="field"><label for="provider-name" class="field-label">名称</label><input id="provider-name" bind:this={nameInput} class="input provider-name" placeholder="例如：公司网关" bind:value={data.name}/></div>
       <div class="field"><label for="provider-key" class="field-label">API Key</label><input id="provider-key" type="password" class="input mono provider-key" autocomplete="off"
-        placeholder={template?.requiresKey===false?'本地服务通常不需要':data.id?'保持打码值则沿用原密钥':'输入密钥'} bind:value={data.apiKey}/>
+        placeholder={template?.requiresKey===false?'本地服务通常不需要':data.id?'保持打码值则沿用原密钥':'输入密钥'} oninput={clearAuto} bind:value={data.apiKey}/>
         <div class="field-hint">只保存在本机，界面只显示打码值。</div></div>
     </div>
     <div class="field"><label for="provider-url" class="field-label">接口地址</label><div class="base-field">
@@ -160,9 +166,9 @@
     <details class="provider-advanced"><summary>高级：额外请求头</summary>
       <div class="header-rows">{#each data.headers as row,index (row)}
         {@const invalid=!!row.key.trim()&&!headerName.test(row.key.trim())}
-        <div class="header-row"><input class="input mono header-key" class:invalid aria-invalid={invalid} placeholder="Header-Name" aria-label="请求头名称" bind:value={row.key}/>
-          <input class="input mono header-value" placeholder="值" aria-label="请求头值" bind:value={row.value}/>
-          <button class="chip-x" type="button" aria-label="删除这个请求头" title="删除" onclick={()=>{data.headers.splice(index,1);dirty(true);}}>×</button>
+        <div class="header-row"><input class="input mono header-key" class:invalid aria-invalid={invalid} placeholder="Header-Name" aria-label="请求头名称" oninput={clearAuto} bind:value={row.key}/>
+          <input class="input mono header-value" placeholder="值" aria-label="请求头值" oninput={clearAuto} bind:value={row.value}/>
+          <button class="chip-x" type="button" aria-label="删除这个请求头" title="删除" onclick={()=>{clearAuto();data.headers.splice(index,1);dirty(true);}}>×</button>
         </div>
       {/each}</div><button type="button" class="btn sm" onclick={()=>data.headers.push({key:'',value:''})}>添加请求头</button>
     </details>
@@ -193,6 +199,7 @@
   </div>
   <div class="form-step"><div class="step-title">3 模型<span class="grow"></span>
     <button type="button" class="btn sm" disabled={loading} onclick={()=>discovery(true)}>获取模型列表</button></div>
+    <p class="field-hint">勾选后可手动使用。选择 Auto 计费方式，即允许主任务、子代理和备用切换将对话与工具上下文发送到此服务。仅支持 HTTPS 或本机地址。请按实际套餐余量和费率设置，额度用尽时改回仅手动。</p>
     <div class="field-hint model-status" role="status">{notice}</div>
     <div class="model-picker">
       <div class="model-toolbar"><input class="input model-search" type="search" aria-label="搜索模型" placeholder="搜索模型" bind:value={query}/>
@@ -201,12 +208,26 @@
       {#if shown.length}
         <div class="model-rows">{#each shown.slice(0,300) as row (row.id)}
           <div class="model-row" class:selected={row.selected}>
-            <label class="model-row-head"><input type="checkbox" aria-label={'选择 '+row.id} bind:checked={row.selected}/><span class="mono model-id">{row.id}</span>
+            <label class="model-row-head"><input type="checkbox" aria-label={'选择 '+row.id} onchange={(e)=>{if(!e.currentTarget.checked)delete row.autoBilling;}} bind:checked={row.selected}/><span class="mono model-id">{row.id}</span>
               {#if row.label&&row.label!==row.id}<span class="muted">{row.label}</span>{/if}
               {#if row.manual}<span class="tag">手动添加</span>{/if}{#if row.missing}<span class="tag warn">列表里已没有</span>{/if}
               <span class="muted model-ctx">{row.contextWindow?H.fmt.num(row.contextWindow)+' 上下文':'上下文未知（按 32K）'}</span>
             </label>
             {#if row.selected}
+              <label class="field-hint">Auto 路由
+                <select class="input" aria-label={'Auto 路由 '+row.id} value={row.autoBilling??''}
+                  onchange={(e)=>{
+                    const choice=e.currentTarget.value;
+                    if(choice==='plan'||choice==='free'||choice==='metered')row.autoBilling=choice;
+                    else delete row.autoBilling;
+                    dirty(true);
+                  }}>
+                  <option value="">仅手动（默认）</option>
+                  <option value="plan">套餐额度</option>
+                  <option value="free">免费</option>
+                  <option value="metered">按量付费</option>
+                </select>
+              </label>
               <div class="model-settings">
                 {#each numeric as [key,label]}
                   {@const from=origin(row,key)}

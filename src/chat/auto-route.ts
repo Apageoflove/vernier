@@ -1,11 +1,12 @@
 import { eligibleSource } from './direct-route.ts';
+import { benchmarkFor, checkedImport, tiers, tierName, type BillingTier } from './magpie-auto.ts';
 import {sensitiveWork} from './native-methods.ts';
 import { describeModelReasoning } from './model-reasoning.ts';
 import { THINKING_LEVELS, type ModelInfo, type ThinkingLevel, type Turn } from './types.ts';
 
 export type Strategy = 'balanced' | 'fast' | 'deep' | 'manual';
 type Work = { text:string; strategy:Strategy; context:number; vision?:boolean; video?:boolean; branches?:number; role?:string; hint?:string };
-type Picked = { id:string; thinking:ThinkingLevel; quality:number; price:number|null; family:string };
+type Picked = { id:string; thinking:ThinkingLevel; quality:number; price:number|null; family:string; tier?:BillingTier };
 export type AutoPlan = { primary:Picked; alternate?:Picked; upgrade?:Picked; why:string; domain:string };
 
 // A gateway prefix names a distribution channel. Infer family separately so mirrors
@@ -60,7 +61,7 @@ export function effortFor(m:ModelInfo,depth:number):ThinkingLevel {
   return usable.find(t=>THINKING_LEVELS.indexOf(t)>=THINKING_LEVELS.indexOf(target)) ?? usable.at(-1) ?? 'off';
 }
 
-export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly Turn[]=[]):AutoPlan|null {
+export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly Turn[]=[],billing?:ReadonlyMap<string,BillingTier>):AutoPlan|null {
   const {text,strategy}=work, domain=domainOf(text);
   const signal=taskSignal(text);
   const steps=Math.max(work.branches??1,new Set(signal.match(/检索|分析|定位|修复|实现|设计|验证|审查|审计|回归|部署|测试|verify|build|review/gi)).size);
@@ -68,17 +69,23 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
   const rigorous=/^(?:architect|verify|debug|review|security-auditor|logic-analyst|deep-researcher|performance-analyst)$/.test(work.role??'');
   const depth=high||strategy==='deep'||rigorous?2:strategy==='fast'||work.hint==='fast'||work.role==='explore'?0:
     work.role||domain!=='通用'||steps>1||text.length>420?1:0;
-  const prior=turns.filter(t=>!t.undone&&!t.hidden&&['done','error'].includes(t.status)).slice(-32);
+  const prior=turns.filter(t=>!t.undone&&!t.hidden&&['done','error','incomplete'].includes(t.status)).slice(-32);
   // A successful parent may hide a failed child. Attribute the observation to
   // that specific role and selected model. Cancellation is not failure evidence.
   const attempts=work.role?prior.flatMap(t=>(t.blocks??[]).flatMap(b=>
-    b.kind==='subagent'&&b.agentType===work.role&&((b.status==='completed'&&!!b.hostReceipt&&b.verdict==='PASS')||b.status==='failed')
-      ? [{modelId:b.modelId,status:b.status==='completed'?'done':'error'}]:[])).slice(-32):[];
-  const outcomes=work.role?attempts:prior.filter(t=>domainOf(t.userText)===domain);
-  const last=work.role?attempts.at(-1):prior.at(-1);
+    b.kind==='subagent'&&b.agentType===work.role&&((b.status==='completed'&&!!b.hostReceipt&&['PASS','FAIL','ISSUES'].includes(b.verdict??''))||b.status==='failed')
+      ? [{modelId:b.modelId,status:b.status==='completed'&&b.verdict==='PASS'?'done':'error'}]:[])).slice(-32):[];
+  // A response without acceptance is not a verified win. An incomplete parent
+  // can still contain a valid receipt from a different specialist.
+  const outcomes=work.role?attempts:prior.filter(t=>domainOf(t.userText)===domain).flatMap(t=>{
+    if(t.status==='error'||t.assessment?.verification==='failed')return [{modelId:t.modelId,status:'error'}];
+    return t.status==='done'&&t.assessment?.verification==='verified'?[{modelId:t.modelId,status:'done'}]:[];
+  });
+  const last=outcomes.at(-1);
   const pool:Picked[]=[];
   for(const m of models){
-    if(!eligibleSource(m,work.role?'child':'main')||!m.toolCall||work.vision&&!m.vision||work.video&&!m.video||
+    if(billing && !billing.has(m.id))continue;
+    if(!(billing && checkedImport(m) || eligibleSource(m,work.role?'child':'main'))||!m.toolCall||work.vision&&!m.vision||work.video&&!m.video||
        m.contextWindow<work.context+2048||m.maxOutputTokens<512||models.filter(v=>v.id===m.id).length!==1)continue;
     let thinking:ThinkingLevel;
     try{thinking=effortFor(m,depth);}catch{continue;}
@@ -89,10 +96,12 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
     const capability=Number(m.reasoning)*2+Number(strong)*1.4-Number(fast)*1.1+
       Math.min(m.maxOutputTokens/32768,1)*.4+
       Number(/开发|审查|排查/.test(domain)&&/cod(e|ing)/i.test(m.id))*.4;
-    const quality=capability+3*(success-.5);
+    // Trust independent results over model-name hints as samples accumulate.
+    const quality=Number(m.reasoning)*2+(capability-Number(m.reasoning)*2)/(1+history.length/4)+3*(success-.5)
+      +Number(depth===2&&THINKING_LEVELS.indexOf(thinking)>=THINKING_LEVELS.indexOf('high'))*.5;
     const price=m.pricing && [m.pricing.prompt,m.pricing.completion].every(v=>Number.isFinite(v)&&v>=0)
       ? m.pricing.prompt*work.context+m.pricing.completion*(depth===2?2048:512):null;
-    pool.push({id:m.id,thinking,quality,price,family:family(m.id)});
+    pool.push({id:m.id,thinking,quality,price,family:family(m.id),...(billing?{tier:billing.get(m.id)}:{})});
   }
   if(!pool.length)return null;
   const ceiling=Math.max(...pool.map(p=>p.price??0),1e-12);
@@ -103,19 +112,66 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
     const fit=work.role?roleFit(work.role,models.find(m=>m.id===p.id)!):0;
     return fit+affinity-Math.min(failures,3)*.65+(depth===0?-.45:depth===1 ? .6 : 1.6)*p.quality-cost*(depth===2?.5:2.1);
   }
-  // Keep the complete eligible pool for outage recovery. Prune only comparable,
-  // priced offers for the primary. An unknown tariff is never a free offer.
-  pool.sort((a,b)=>utility(b)-utility(a)||a.id.localeCompare(b.id));
+  const rank=(p:Picked)=>billing ? tiers.indexOf(billing.get(p.id)!) : 0;
+  const qualityFirst=Boolean(work.role)||depth>0;
   const merit=(p:Picked)=>p.quality+(work.role?roleFit(work.role,models.find(m=>m.id===p.id)!):0);
-  const frontier=work.role?pool.filter(p=>!pool.some(q=>q.price!==null&&p.price!==null&&
-    q.price<=p.price && merit(q)>=merit(p) && (q.price<p.price||merit(q)>merit(p)))):pool;
+  const metrics=roleMetrics(work.role,domain);
+  const evidence=new Map(pool.map(p=>[p,benchmarkFor(billing,p.id,p.thinking)]));
+  const local=new Map(pool.map(p=>[p,outcomes.filter(t=>t.modelId===p.id)]));
+  // Compare only shared measurements. These margins express a conservative product
+  // policy in percentage points, not confidence intervals or a probability of success.
+  function dominates(a:Picked,b:Picked){
+    if(!qualityFirst||a===b)return false;
+    const wins=local.get(a)!,losses=local.get(b)!;
+    const lower=wins.filter(t=>t.status==='done').length;
+    const upper=losses.filter(t=>t.status==='done').length;
+    if(wins.length>=4&&losses.length>=4&&lower/wins.length>=.8&&upper/losses.length<=.25)return true;
+    if(wins.at(-1)?.status==='error'||wins.length>=3&&lower/wins.length<.6||
+        losses.length>=3&&upper/losses.length>=.8)return false;
+    const A=evidence.get(a),B=evidence.get(b);
+    if(!A||!B)return false;
+    const gap=(name:string)=>A.has(name)&&B.has(name)?A.get(name)!-B.get(name)!:undefined;
+    const general=gap('index');
+    const shared=metrics.map(gap).filter((n):n is number=>n!==undefined);
+    if(!shared.length||shared.some(n=>n<0)||(general!==undefined&&general<0))return false;
+    const mean=shared.reduce((x,y)=>x+y,0)/shared.length;
+    return mean>=6&&((general!==undefined&&general>=8)||(shared.length>=2&&shared.every(n=>n>=8)));
+  }
+  // A free alternative may replace a clearly outmatched prepaid model. Crossing
+  // into metered billing never happens on benchmark evidence alone.
+  const payable=pool.every(p=>p.tier==='metered');
+  const eligible=pool.filter(p=>payable||p.tier!=='metered');
+  // An unmeasured route is not a comparative winner. Without this second
+  // ordering step, removing a weak plan could promote an unrelated unknown.
+  const beaten=new Set<Picked>(),supported=new Set<Picked>();
+  for(const p of eligible)for(const q of eligible)if(dominates(p,q)){
+    supported.add(p);beaten.add(q);
+  }
+  const shortlist=eligible.filter(p=>!beaten.has(p));
+  const band=(p:Picked)=>qualityFirst?Math.round(merit(p)*4):0;
+  const support=(p:Picked)=>Number(supported.has(p)&&!beaten.has(p));
+  const compare=(a:Picked,b:Picked)=>rank(a)-rank(b)||support(b)-support(a)||band(b)-band(a)||utility(b)-utility(a)||a.id.localeCompare(b.id);
+  // Partial coverage can form an intransitive comparison cycle. Keep Auto usable.
+  const leaders=(shortlist.length?shortlist:eligible).sort(compare);
+  const first=leaders.filter(p=>rank(p)===rank(leaders[0]));
+  const frontier=work.role?first.filter(p=>!first.some(q=>q.price!==null&&p.price!==null&&
+    support(q)>=support(p)&&q.price<=p.price && merit(q)>=merit(p) && (q.price<p.price||merit(q)>merit(p)))):first;
   const primary=frontier[0];
-  const alternate=pool.find(p=>p.family&&primary.family&&p.family!==primary.family);
+  const alternate=[...leaders,...pool.sort(compare)].find(p=>p.family&&primary.family&&p.family!==primary.family);
   const next=THINKING_LEVELS.find(level=>level!=='off'&&THINKING_LEVELS.indexOf(level)>THINKING_LEVELS.indexOf(primary.thinking)
     &&describeModelReasoning(models.find(m=>m.id===primary.id)!).supported.includes(level));
-  const upgrade=pool.filter(p=>p.quality>primary.quality+.4).sort((a,b)=>b.quality-a.quality)[0]??
+  const upgrade=first.filter(p=>p.quality>primary.quality+.4).sort((a,b)=>b.quality-a.quality)[0]??
     (next?{...primary,thinking:next}:undefined);
-  return {primary,alternate,upgrade,domain,why:(work.role?work.role+' · '+attempts.length+' 次同角色记录 · 成本质量前沿 '+frontier.length+'/'+pool.length+' · ':'')+domain+' · '+['轻量优先','均衡','深度推理'][depth]+
+  const samples=outcomes.filter(t=>t.modelId===primary.id);
+  const proof=samples.length?'已核验通过 '+samples.filter(t=>t.status==='done').length+'/'+samples.length:'暂无同类验收记录';
+  const measured=evidence.get(primary);
+  const sources=metrics.filter(k=>measured?.has(k));
+  const comparison=qualityFirst&&sources.length?' · AA 参考 '+sources.map(k=>k+' '+measured!.get(k)!.toFixed(1)).join(' / '):qualityFirst&&billing?' · AA 无匹配专项成绩':'';
+  const omitted=eligible.length-leaders.length;
+  const selection=(work.role?work.role+' · ':'')+(qualityFirst?'质量优先':'轻量任务')+' · 同档 '+first.length+' 个候选 · '+proof+comparison+
+    (omitted?' · 根据同类验收或 AA 明显差距排除 '+omitted+' 个候选':'');
+  return {primary,alternate,upgrade,domain,why:selection+' · '+domain+' · '+['轻量优先','均衡','深度推理'][depth]+
+    (billing?' · '+tierName[billing.get(primary.id)!]:'')+
     (steps>1?' · '+steps+' 类操作':'')+(primary.price===null?' · 价格未知':'')+(last?.modelId===primary.id?' · 沿用上轮模型':'')};
 }
 
@@ -138,13 +194,22 @@ export function summarizeTitle(text:string){
 /** All model choices are drawn from the caller's allowed pool. A pinned role
  * can narrow that pool but cannot expand it, even after a catalog refresh. */
 export function routeSubagentModel(profile:{name:string;modelHint:string;systemPrompt:string},
-  task:string,strategy:Strategy,models:readonly ModelInfo[],turns:readonly Turn[]=[],pin?:string|null) {
+  task:string,strategy:Strategy,models:readonly ModelInfo[],turns:readonly Turn[]=[],pin?:string|null,billing?:ReadonlyMap<string,BillingTier>) {
   if(strategy==='manual')return null;
   const pool=models.filter(m=>(!pin||m.id===pin)&&(!m.id.startsWith('auto/')||pin===m.id));
   return chooseAuto({strategy,text:task,context:Buffer.byteLength(profile.systemPrompt)+Buffer.byteLength(task)+3072,
-    role:profile.name,hint:profile.modelHint},pool,turns);
+    role:profile.name,hint:profile.modelHint},pool,turns,billing);
 }
 
+function roleMetrics(role:string|undefined,domain:string){
+  if(/^(?:visual-designer|visual-validator|asset-generator|video-director)$/.test(role??''))return ['mmmu-pro'];
+  if(/^(?:verify|deep-researcher|technical-writer)$/.test(role??'')||(!role&&/检索|文档/.test(domain)))
+    return ['omniscience-accuracy','omniscience-non-hallucination'];
+  if(/^(?:architect|plan|logic-analyst|orchestrator)$/.test(role??'')||(!role&&/规划|架构设计/.test(domain)))
+    return ['automationbench-aa','hle-diamond'];
+  if(role||domain!=='通用')return ['frontiercode-2-0','terminalbench-4-1'];
+  return ['automationbench-aa','omniscience-accuracy'];
+}
 function roleFit(role:string,m:ModelInfo){
   const code=/^(?:implement|frontend-ui|test-writer|refactorer|debug|motion-coder|game-developer|visual-implementer|review|performance-analyst)$/;
   const visual=/^(?:visual-designer|visual-validator|frontend-ui|asset-generator|video-director)$/;

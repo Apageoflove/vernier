@@ -11,6 +11,7 @@ import { VERIFY_GATE_NOTICE_ID } from '../../src/chat/verify-gate.ts';
 import type { ChatEvent, ModelCatalog, ModelInfo, Turn, TurnBlock } from '../../src/chat/types.ts';
 import type { ModelRuntime } from '../../../pi-agent/npm-global/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxProviderHandle } from '../../../pi-agent/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js';
+import { installedShellExecutor } from '../../src/execution/windows-shell.ts';
 import { tmpRoot } from '../helpers/platform.ts';
 
 const root = `${tmpRoot}/harness-chat-engine-subagents-` + process.pid;
@@ -33,7 +34,7 @@ function catalog(faux: FauxProviderHandle): ModelCatalog {
   };
 }
 
-function setup() {
+function setup(desktop = false) {
   const dir = join(root, `case-${++counter}`);
   const project = join(dir, 'project');
   mkdirSync(project, { recursive: true });
@@ -42,7 +43,8 @@ function setup() {
   const bus = createEventBus();
   const store = openChatStore(runtime);
   const settings = defaultSettings();
-  const engine = createChatEngine({ runtime, store, bus, models: catalog(faux), settings: () => settings, extensions: [subagentExtension({ throttleMs: 0 })],
+  if (desktop) settings.shell='powershell';
+  const engine = createChatEngine({ desktopShell:desktop, interactiveShellApproval:desktop, runtime, store, bus, models: catalog(faux), settings: () => settings, extensions: [subagentExtension({ throttleMs: 0 })],
     childChecks:(_task,role)=>{
       if(role!=='verify')return;
       const names=['a','b','c'];
@@ -50,7 +52,7 @@ function setup() {
       return {scope:project,revision:1,runner:'three-fixture-files',required:names,
         snapshot:()=>JSON.stringify(values()),run:async()=>({exit:0,skipped:0,checks:values().map((v,i)=>({id:names[i]!,ok:v===names[i]}))})};
     } });
-  const conversation = engine.createConversation({ project, permission: 'auto-edit' });
+  const conversation = engine.createConversation({ project, permission: desktop?'all':'auto-edit' });
   return { project, faux, bus, store, engine, conversation, settings };
 }
 
@@ -74,6 +76,25 @@ const verifyCall = () => fauxAssistantMessage(fauxToolCall('Agent', {
   description: '验证改动', subagent_type: 'verify', goal: '三个文件都写好', task: '检查 a.txt、b.txt、c.txt 是否存在', done_means: '三个文件都存在且非空',
 }), { stopReason: 'toolUse' });
 const gateNotice = (turn: Turn) => turn.blocks.find((b): b is Extract<TurnBlock, { kind: 'notice' }> => b.kind === 'notice' && b.id === VERIFY_GATE_NOTICE_ID);
+
+test('desktop verify uses the installed MXC under all permissions without an approval or workspace write access',
+  {skip: !installedShellExecutor(), timeout: 30000}, async () => {
+    const env = setup(true);
+    try {
+      for (const name of ['a','b','c']) writeFileSync(join(env.project,name+'.txt'),name);
+      env.faux.setResponses([verifyCall(), fauxAssistantMessage(fauxToolCall('powershell', {
+        command: "node -e \"const fs=require('fs');console.log(fs.readFileSync('a.txt','utf8'));try{fs.openSync('a.txt','r+');process.exit(2)}catch(e){console.log('contained-'+e.code)}\"",
+      }), {stopReason:'toolUse'}), fauxAssistantMessage('RESULT: ISSUES\nChecked one file.'), fauxAssistantMessage('Done.')]);
+      const {turnId} = await env.engine.send(env.conversation.id,{text:'独立核验项目'});
+      const turn = await turnEnd(env.bus,turnId);
+      assert.ok(!turn.blocks.some(b=>b.kind==='approval'));
+      const child = turn.blocks.find(b=>b.kind==='subagent');
+      const call = child?.childTurns.find(b=>b.kind==='tool' && b.name==='powershell');
+      assert.ok(call?.kind==='tool' && call.status==='done',JSON.stringify(child?.childTurns??turn.blocks).slice(0,1200));
+      assert.match(call.result??'', /a\s+contained-E(?:ACCES|PERM)/);
+      assert.equal(readFileSync(join(env.project,'a.txt'),'utf8'),'a');
+    } finally { await close(env); }
+  });
 
 test('a writer subagent cannot write outside its declared files', async () => {
   const env = setup();

@@ -144,7 +144,7 @@ export const directFailure=(message:object)=>rejections.get(message);
 
 /** One SDK request, no redirects. Preserve only the bounded receipt locator and waiting hint.
  * An HTTP error never establishes zero consumption by itself. */
-export function directTransport(p:DirectPermit,live:()=>boolean,send:typeof fetch=globalThis.fetch) {
+export function directTransport(p:Pick<DirectKey,'api'|'endpoint'>,live:()=>boolean,send:typeof fetch=globalThis.fetch) {
   let sent=false;
   let failure:Rejection|undefined;
   const request:typeof fetch=async(input,init)=>{

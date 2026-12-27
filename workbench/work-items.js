@@ -52,6 +52,7 @@
   }
 
   /** Resolve scope afresh every time the operator opens the item view. */
+  H.projectItems={open};
   function open() {
     if (dialog.open) return;
     const project = currentProject() || null;
@@ -133,7 +134,7 @@
       const regular = items.filter(item => !item.archivedAt);
       const archived = items.filter(item => item.archivedAt);
       screen(session, '事项列表', controls(button('新建事项', () => edit(session)),
-        button('Bunny 工作空间与产物', () => void showBunny(session,regular.filter(item=>item.status==='open')))),
+        button('Bot 工作空间与产物', () => void showBunny(session,regular.filter(item=>item.status==='open')))),
         regular.length ? h('ul', { class: 'automation-list' }, regular.map(itemButton)) : meta('当前项目没有事项'),
         archived.length ? h('details', {}, h('summary', { text: `已归档（${archived.length}）` }),
           h('ul', { class: 'automation-list' }, archived.map(itemButton))) : null);
@@ -144,7 +145,7 @@
   async function showBunny(session,items) {
     const project=session.project, conversationId=H.state.currentId;
     const back=button('返回事项',()=>loadList(session));
-    const version=screen(session,'Bunny 工作空间与产物',back,meta('读取中…'));
+    const version=screen(session,'Bot 工作空间与产物',back,meta('读取中…'));
     const call=(op,fields={})=>H.api.skillSettings('bunny',{projectId:project.id,conversationId,op,...fields});
     const change=(label,op,fields)=>button(label,event=>perform(session,event.currentTarget,async expected=>{
       await call(op,fields());
@@ -182,8 +183,8 @@
           }
         }
       }
-      screen(session,'Bunny 工作空间与产物',...rows);
-    }catch(error){if(current(session,version)) screen(session,'Bunny 工作空间与产物',back,meta(error.message));}
+      screen(session,'Bot 工作空间与产物',...rows);
+    }catch(error){if(current(session,version)) screen(session,'Bot 工作空间与产物',back,meta(error.message));}
   }
 
   /** Derive a path solely from the item ID returned by the scoped service. */

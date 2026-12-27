@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {listFiles,previewFile,mediaFile,projectDiff} from '../../src/workbench/explorer.ts';
+import {listFiles,previewFile,downloadFile,mediaFile,projectDiff} from '../../src/workbench/explorer.ts';
 import {spawnSync} from 'node:child_process';
 import { linksUnsupported, tmpRoot } from '../helpers/platform.ts';
 import { findGit, gitDirectoryArgs, findPython } from '../../src/platform.ts';
@@ -58,4 +58,14 @@ test('Git comparison separates staged, unstaged and untracked files',{skip:git?f
   assert.equal((await projectDiff(join(repo,'nested'))).repository,false);
   const diff=await projectDiff(repo);assert.match(diff.staged,/\+middle/);assert.match(diff.unstaged,/\+after/);assert.deepEqual(diff.untracked,['new.txt']);
   assert.equal((await projectDiff(root)).repository,false);
+});
+
+test('operator exports exact bytes only within a selected project and respects protected paths',async()=>{
+  const project=mkdtempSync(join(tmpRoot,'output-'));
+  const name='项目 交付.zip',data=Buffer.from([80,75,0,1,2,255]);
+  writeFileSync(join(project,name),data);
+  assert.deepEqual(await downloadFile(project,name,[]),data);
+  await assert.rejects(downloadFile(project,'../outside',[]));
+  await assert.rejects(downloadFile(project,name,[project]));
+  await assert.rejects(downloadFile(project,join(project,name),[]));
 });

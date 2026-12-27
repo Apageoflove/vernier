@@ -54,7 +54,48 @@ test('general feature switches default off, recover from network failures, and p
     await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await page.goto(board.url);
     await page.locator('#conn.open').waitFor();
+    await page.locator('#btn-font').click();
+    const exact=page.locator('.type-exact');
+    await exact.waitFor();
+    assert.equal(await exact.locator('option').count(),10);
+    assert.equal(await exact.evaluate(el=>document.activeElement===el),true);
+    // Exercise the shipped renderer and settings route, including a rejected write.
+    const slider = page.getByRole('slider', {name:'界面字号'});
+    const sizeIs = async n => {
+      await page.waitForFunction(n=>H.state.settings.fontSize===n &&
+        document.documentElement.style.getPropertyValue('--ui-font-size')===n+'px',n);
+      assert.equal(await slider.inputValue(),String(n));
+      assert.equal(await exact.inputValue(),String(n));
+      assert.equal(loadSettings(runtime).get().fontSize,n);
+    };
+    await page.fill('.set-search','字体大小');
+    assert.equal(await page.locator('.set-nav-empty').count(),0);
+    await sizeIs(14);
+    await exact.selectOption('17');
+    await sizeIs(17);
+    assert.equal(await page.locator('.type-reading').evaluate(el=>getComputedStyle(el).fontSize),'17px');
+    await page.locator('.type-presets [data-size="12"]').click();
+    await sizeIs(12);
+    await slider.press('ArrowRight');
+    await sizeIs(13);
+    await page.route('**/api/chat/settings',route=>route.abort(),{times:1});
+    const rejected=page.waitForEvent('requestfailed',{predicate:isSettingsWrite});
+    await page.getByRole('button',{name:'增大字号'}).click();
+    await rejected;
+    await page.waitForFunction(()=>document.querySelector('.type-control input').value==='13');
+    await sizeIs(13);
+    await slider.press('Home');
+    await sizeIs(11);
+    assert.ok(await page.getByRole('button',{name:'减小字号'}).isDisabled());
+    await slider.press('End');
+    await sizeIs(20);
+    assert.ok(await page.getByRole('button',{name:'增大字号'}).isDisabled());
+    await page.reload();
+    await page.locator('#conn.open').waitFor();
     await page.locator('#btn-settings').click();
+    await sizeIs(20);
+    await page.getByRole('button',{name:'恢复默认字号'}).click();
+    await sizeIs(14);
     const controls = flags.map(([, name, group]) => page.locator('.set-card')
       .filter({ has: page.getByRole('heading', { name: group, exact: true }) })
       .getByRole('switch', { name, exact: true }));

@@ -27,6 +27,7 @@ import { createLearningReplay } from './learning-replay.ts';
 import { acquireRuntimeLock } from './runtime-lock.ts';
 import { skillsExtension, listSkills } from './skills.ts';
 import { searchExtension } from './search.ts';
+import { researchTools } from './paper-research.ts';
 import { publicResearchExtension } from './public-research.ts';
 import { researchService } from './research-service.ts';
 import { createKnowledgeIntegration } from './rag-integration.ts';
@@ -105,6 +106,7 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
   const initial=previous??hostGrant();
   const order=[...(routing?.order??[])];
   const models = createModelCatalog({ runtime, bus, gate, directOnly:routing?.directOnly,
+    checkedMagpie:process.env.HARNESS_DESKTOP==='1' && !routing?.directOnly,
     attestation:routing?.attestation,
     ...(order.length>1?{relayPolicy:JSON.stringify({version:1,order})}:{}) });
   // pi's provider clients call the global fetch, so custom-provider chat requests follow the proxy setting too.
@@ -148,13 +150,13 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
   const research = researchService(store, () => worktrees, id => engine.extensionContext?.(id) ?? null,
     (id, work) => engine.runResearchAdvance!(id, work));
   const knowledge = createKnowledgeIntegration(runtime, store);
-  const publicSearch = publicResearchExtension();
+  const publicSearch = publicResearchExtension(runtime);
   const supervisor = createSupervisor({ store, bus, runtime, memoryEnabled: () => settings.get().learning.memory,
     busy: id => engine.isBusy?.(id) ?? false, workspace: input => worktrees.createManagedChild(input),
     retryContext: (id, turnId) => engine.extensionContext?.(id, turnId),
     workspaceDiff: (id, paths) => worktrees.managedDiff(id, paths) });
   supervisor.recoverAbandonedRuns();
-  const extensions: ChatExtension[] = [memoryExtension(), memoryProposalExtension(settings.get), skillsExtension(), searchExtension(), publicSearch, knowledge.extension, review, subagentExtension({
+  const extensions: ChatExtension[] = [memoryExtension(), memoryProposalExtension(settings.get), skillsExtension(), searchExtension(), publicSearch, researchTools(), knowledge.extension, review, subagentExtension({
     contextTools: (ctx, profile) => [...knowledge.childTools(ctx), ...(['deep-researcher', 'researcher'].includes(profile.name) ? publicSearch.tools?.(ctx) ?? [] : [])],
     createWriterWorkspace: (...args) => worktrees.createChild(...args), getSettings: () => settings.get(), groups: { video: video.group } }), video.extension, cronExtension, disciplineExtension()];
   extensions.push(isolated.extension, plugins.extension, supervisor.extension, nativeToolsExtension(), research.extension, benchmarkIteration());
@@ -165,7 +167,7 @@ async function buildStack(runtime: string, releaseLock: () => void, store: ChatS
   const canAccessItemProject: Parameters<typeof assembleWorkItemChecks>[2] = project => projects.check(project.path).ok;
   const checks = assembleWorkItemChecks(runtime, store, canAccessItemProject);
   const { readSpecEvidence } = createWorkItems({ db: store.db, canAccessProject: canAccessItemProject, readCheckRun: checks.readCheckRun });
-  const engine = createChatEngine({ ...strategy, interactiveShellApproval: true, runtime, store, bus, models, runBuild, settings: () => settings.get(), extensions, readSpecEvidence, ...grant, checkGrant:authority?.guard, gate, intentPolicy:'versioned',
+  const engine = createChatEngine({ ...strategy, desktopShell: true, interactiveShellApproval: true, runtime, store, bus, models, runBuild, settings: () => settings.get(), extensions, readSpecEvidence, ...grant, checkGrant:authority?.guard, gate, intentPolicy:'versioned',
     executionBackend: sshProjectBinding(),
     memoryAdapter:knowledge.memoryAdapter, selectKnowledgeLibraries: knowledge.selectLibraries });
   worktrees = createWorktrees(store.db, engine, runtime, () => settings.get().protectedRoots);

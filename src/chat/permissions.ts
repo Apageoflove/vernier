@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { agentDeniedRoots, dataRoot, findGit, gitDirectoryArgs, inWorkZone, isInsidePath, isWindows, pathApi, samePath, withProtectedFloor } from '../platform.ts';
 import { SYSTEM_DRIVE_ROOT, isSystemDrivePath, systemDriveWriteRefusal } from '../security/write-roots.ts';
 import { childEnv } from './child-env.ts';
+import { safePublicQuery } from './public-query.ts';
 import type { PermissionMode } from './types.ts';
 import { outwardActionReason } from './discipline.ts';
 import { splitShellSegmentsConservative, tokenizeShellSegmentConservative } from './shell-lex.ts';
@@ -13,6 +14,8 @@ import { resolveReadPath, resolveToCwd } from '../../../pi-agent/npm-global/node
 
 export type PermissionVerdict = 'allow' | 'ask' | 'deny';
 export type PermissionInput = {
+  /** Remote and unattended sessions cannot use interactive public-search authority. */
+  restrictPublicSearch?: boolean;
   confirmExternalWrites?: boolean;
   tool: string;
   args: unknown;
@@ -45,7 +48,7 @@ export const writeToolNames = ['edit', 'write'] as const;
 export const shellToolNames = ['powershell', 'bash'] as const;
 type ShellTool = typeof shellToolNames[number];
 /** The only tools a read-only (cron/bot) turn may call. */
-export const readOnlyToolNames: readonly string[] = [...readToolNames, 'observation_read', 'todo_write', 'skill_view', 'memory_search', 'memory_read', 'memory_audiences', 'session_search', 'context_recall', 'public_research_search', 'knowledge_search', 'knowledge_read', 'Agent', 'code_graph', 'read_document'];
+export const readOnlyToolNames: readonly string[] = [...readToolNames, 'observation_read', 'todo_write', 'skill_view', 'memory_search', 'memory_read', 'memory_audiences', 'session_search', 'context_recall', 'public_research_search', 'paper_lookup', 'citation_audit', 'knowledge_search', 'knowledge_read', 'Agent', 'code_graph', 'read_document'];
 
 const twoWordCommands = new Set(['git', 'npm', 'node', 'pnpm', 'yarn', 'npx', 'python', 'python3', 'py', 'pip', 'cargo', 'go', 'dotnet', 'uv', 'bun', 'deno']);
 const removeCommands = new Set(['rm', 'rmdir', 'rd', 'del', 'erase', 'remove-item', 'ri']);
@@ -103,7 +106,15 @@ export function decide(input: PermissionInput): PermissionDecision {
       ? { decision: 'allow', reason: '完全权限', category: 'read', path }
       : { decision: 'ask', reason: '读取受保护目录或网络路径', category: 'read', path };
   }
-  if (tool === 'public_research_search') return { decision: 'ask', category: 'other', reason: '本次公开查询将发往 Exa，服务不可用或配额不足时可能由已配置的 Brave 接收' };
+  if (tool === 'public_research_search' || tool === 'paper_lookup') {
+    const target = tool === 'paper_lookup' ? 'Crossref' : 'Exa 和已配置的 Brave';
+    if (args.query !== undefined && !safePublicQuery(args.query))
+      return {decision:'deny', category:'other', reason:'只允许公开关键词，请移除路径、内部地址和凭据等敏感内容'};
+    if (input.mode === 'all' && !input.restrictPublicSearch && !readOnly && safePublicQuery(args.query))
+      return {decision:'allow', category:'read', reason:'全部权限已授权公开查询 · '+target};
+    return {decision:'ask', category:'other', reason:'公开关键词将发送给 '+target+'，可能消耗查询额度'};
+  }
+  if (tool === 'citation_audit') return { decision: 'allow', category: 'read', reason: '仅核实本轮已授权的结果' };
   if (tool === 'video_media_dispatch') return { decision: 'ask', category: 'other', reason: '本次媒体请求须单独确认' };
   if (tool === 'plugin_call') {
     const inspect = (key: string, value: unknown): boolean => {

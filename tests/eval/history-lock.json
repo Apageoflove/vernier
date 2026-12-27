@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "probe": "265704a269bf477286b50f42e6a4160d65efbaa34dda63c1992454fdadc9b09e",
+  "sources": {
+    "verify-gate": {
+      "group": "development",
+      "before": "83e83cd6eeb881eb1f02cf692952bce698df9d1a",
+      "after": "f846515ae113413d7f6414194a3f2478471d73cf",
+      "file": "src/chat/verify-gate.ts",
+      "sha256": [
+        "685b4e9f96a48f92d4ad3b49eac30bcc5116dc0488b4ee8e102e3654cb841ebe",
+        "a1e84ce3ff0cd2fb2d9c726a4d00d9e91c18dc44d349f5f28179a1843905b9fe"
+      ]
+    },
+    "cache-usage": {
+      "group": "development",
+      "before": "83e83cd6eeb881eb1f02cf692952bce698df9d1a",
+      "after": "f846515ae113413d7f6414194a3f2478471d73cf",
+      "file": "src/chat/cache-usage.ts",
+      "sha256": [
+        "aed8b6f7510323c59a229a89d2b3c194e9c8adae8027ddc6be1bd264e6462667",
+        "3a6bc5bf3b20859188d95d5813a91f8036db8af5bdd6019b600f4babee7b339b"
+      ]
+    },
+    "usage": {
+      "group": "development",
+      "before": "83e83cd6eeb881eb1f02cf692952bce698df9d1a",
+      "after": "f846515ae113413d7f6414194a3f2478471d73cf",
+      "file": "src/chat/usage.ts",
+      "sha256": [
+        "65059f559d289fad97cd8656f025271b1a1d371009d7c17b5c250fa9b262b7c8",
+        "11a67c2ff125d0291b824616f0a6b2c589d6db5e098efa944a8f78d9f9165dea"
+      ]
+    },
+    "independent-check": {
+      "group": "known",
+      "before": "799535e922a6aff70b99d2f44f337b2e577a6ea7",
+      "after": "bd9779d9ad57e96e49975f32d82495695d5ed4c3",
+      "file": "src/chat/independent-check.ts",
+      "sha256": [
+        "d5e0aa16fcd3ff8d6d67292a767a462fe953374406642516a18eee1fe8f79c19",
+        "25869b9aea2b4304c7b555badf5f77d52ee04b3ef0d4cc91c836bc207f4b223b"
+      ]
+    },
+    "request-ledger": {
+      "group": "known",
+      "before": "799535e922a6aff70b99d2f44f337b2e577a6ea7",
+      "after": "bd9779d9ad57e96e49975f32d82495695d5ed4c3",
+      "file": "src/chat/request-ledger.ts",
+      "sha256": [
+        "bad901f55d945039ccb203017748f4ce60dd4624d4f11bfb99aac682733c1c14",
+        "b301d0c2a8dcebde08f3b433fd9f3dd9cb0482ce635f1b18e36d3573cd85abf0"
+      ]
+    },
+    "checked-rows": {
+      "group": "known",
+      "before": "799535e922a6aff70b99d2f44f337b2e577a6ea7",
+      "after": "bd9779d9ad57e96e49975f32d82495695d5ed4c3",
+      "file": "src/chat/checked-rows.ts",
+      "sha256": [
+        "dd3c1008e2f4d02379961f3922433217cc5dccc424c1108d13eed9a948466fa3",
+        "dbd8b484aebc22e32440af324db2eb98b39ccf73c3e0c6c0ec3095abe6db5941"
+      ]
+    },
+    "errors": {
+      "group": "holdout",
+      "before": "799535e922a6aff70b99d2f44f337b2e577a6ea7",
+      "after": "bd9779d9ad57e96e49975f32d82495695d5ed4c3",
+      "file": "src/chat/errors.ts",
+      "sha256": [
+        "51fae0fb4a1b9c320aa45ed4efe55772e0c82976651cba57ea9ecab70e5daaac",
+        "7d0f39cb03e2e5ac0b89c7bb2876e14a3707533e028478d46c6e04805be6d04f"
+      ],
+      "firstPass": {
+        "quota-code": [
+          "quota",
+          "quota",
+          "quota",
+          "quota"
+        ],
+        "payment-required": [
+          "quota",
+          "unknown",
+          "quota",
+          "quota"
+        ],
+        "empty-balance": [
+          "quota",
+          "quota",
+          "quota",
+          "quota"
+        ],
+        "quota-empty": [
+          "quota",
+          "rate_limit",
+          "quota",
+          "quota"
+        ],
+        "quota-depleted": [
+          "quota",
+          "unknown",
+          "unknown",
+          "unknown"
+        ],
+        "no-credits": [
+          "quota",
+          "unknown",
+          "unknown",
+          "unknown"
+        ],
+        "low-balance": [
+          "quota",
+          "unknown",
+          "unknown",
+          "unknown"
+        ],
+        "account-limits": [
+          "quota",
+          "quota",
+          "quota",
+          "quota"
+        ],
+        "auth-before-generic": [
+          "auth",
+          "auth",
+          "auth",
+          "auth"
+        ],
+        "temporary": [
+          "rate_limit",
+          "rate_limit",
+          "rate_limit",
+          "rate_limit"
+        ],
+        "capacity": [
+          "overloaded",
+          "overloaded",
+          "overloaded",
+          "overloaded"
+        ],
+        "context": [
+          "context_length",
+          "context_length",
+          "context_length",
+          "context_length"
+        ],
+        "network": [
+          "network",
+          "network",
+          "network",
+          "network"
+        ],
+        "status-in-token-count": [
+          "unknown",
+          "unknown",
+          "unknown",
+          "unknown"
+        ]
+      }
+    },
+    "relay-policy": {
+      "group": "holdout",
+      "before": "799535e922a6aff70b99d2f44f337b2e577a6ea7",
+      "after": "bd9779d9ad57e96e49975f32d82495695d5ed4c3",
+      "file": "src/chat/relay-policy.ts",
+      "sha256": [
+        "00359d46ea88fce5cecce112f296b535bbd7b32a1125e559fb290930e6da4be4",
+        "3af8e493a89d07ba4188b65206f269ae2f03b4ab773508ff72b40f76864462ef"
+      ],
+      "firstPass": {
+        "exact-fit": [
+          "offer",
+          "offer",
+          "offer",
+          "offer"
+        ],
+        "untrusted": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "not-a-model": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "missing-identity": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "different-id": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "same-served": [
+          "hold",
+          "offer",
+          "offer",
+          "offer"
+        ],
+        "unpriced": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "no-output-room": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "short-output": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "missing-tools": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ],
+        "wrong-protocol": [
+          "hold",
+          "hold",
+          "hold",
+          "hold"
+        ]
+      }
+    }
+  }
+}

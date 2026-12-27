@@ -33,7 +33,7 @@ test('rewind keeps the verified preview literal, complete, and separate from dia
   const undo=views.rewind(preview);
   const done=show(undo.body);
   assert.ok(d.querySelector('dialog > div.modal-body')===undo.body);
-  assert.deepEqual([...undo.body.querySelectorAll('details[open] summary')].map(x=>x.textContent),
+  assert.deepEqual([...undo.body.querySelectorAll('details[open] > summary')].map(x=>x.textContent),
     ['已记录 2 项文件快照','缺失的快照','以下冲突会阻止整次文件还原']);
   assert.deepEqual([...undo.body.querySelectorAll('li')].map(x=>x.textContent),
     ['命令 · a<b>','文件工具 · tmp/b','未记录','tmp/c · 只读','<img onerror=x>']);

@@ -12,10 +12,35 @@
   const collapsed = new Set(JSON.parse(localStorage.getItem('zh.v2.collapsed') || '[]'));
   const enhancedStatuses = settings => settings?.features?.conversationStatus === true;
 
+  // The list is clipped and re-rendered during streaming. Keep just one preview outside it.
+  let peek, peekTimer;
+  function hidePreview() {
+    clearTimeout(peekTimer);
+    peek?.remove();
+    peek = null;
+  }
+  function previewRow(row, delay) {
+    hidePreview();
+    peekTimer = setTimeout(() => {
+      if (!row.isConnected || row.querySelector('input') || renaming) return;
+      const bounds = row.getBoundingClientRect();
+      peek = h('div', { class: 'conv-preview', 'aria-hidden':'true', text:row.getAttribute('aria-label') });
+      document.body.append(peek);
+      peek.style.left = Math.max(8, Math.min(bounds.right + 6, innerWidth - peek.offsetWidth - 8)) + 'px';
+      peek.style.top = Math.max(8, Math.min(bounds.top, innerHeight - peek.offsetHeight - 8)) + 'px';
+    }, delay);
+  }
+
   function init() {
     list = document.getElementById('conv-list');
     search = document.getElementById('search');
     window.addEventListener('harness:event', onStatusSettings);
+    list.addEventListener('scroll', hidePreview);
+    window.addEventListener('resize', hidePreview);
+    window.addEventListener('blur', hidePreview);
+    document.addEventListener('pointerdown', hidePreview, true);
+    document.addEventListener('keydown', hidePreview, true);
+    window.addEventListener('vernier-language', schedule);
     search.addEventListener('input', onSearch);
     search.addEventListener('keydown', e => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -130,6 +155,7 @@
     const focused = document.activeElement;
     const id = focused?.closest('.conv')?.dataset.id;
     const groupKey = focused?.dataset.groupKey;
+    hidePreview();
     list.replaceChildren(...out);
     if (id) {
       const row = list.querySelector(`.conv[data-id="${CSS.escape(id)}"]`);
@@ -148,7 +174,7 @@
     if (H.assistant?.active()) { replaceList(H.assistant.listView({ item, groupEl, query })); return; }
     const all = [...S.convs.values()].filter(c => !H.assistant?.isAssistant(c)).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     const q = query.toLowerCase();
-    const match = c => !q || String(c.title || '').toLowerCase().includes(q) || String(c.project || '').toLowerCase().includes(q);
+    const match = c => !q || String(c.sidebarTitle || '').toLowerCase().includes(q) || String(c.title || '').toLowerCase().includes(q) || String(c.project || '').toLowerCase().includes(q);
     const visible = all.filter(c => !c.archived && match(c));
     const out = [];
 
@@ -187,7 +213,8 @@
   }
 
   function item(c, showProject = false) {
-    const display = H.displayTitle(c.title);
+    const display = H.displayTitle(c.sidebarTitle || c.title);
+    const original = H.displayTitle(c.title);
     const active = c.id === S.currentId;
     const enhanced = enhancedStatuses(S.settings);
     const view = enhanced ? c.statusView : null;
@@ -200,22 +227,33 @@
         : c.assessment.delivered ? '已回答 · 未独立核验' : '未交付 · 未验收'
       : '';
     const statusLabel = delivery || (blocked ? '受阻 ' + c.assessment.blocked + ' 项' : paused ? '已暂停' : dualDecision ? '等你决定 · 待审批、待回答' : (enhanced ? VIEW_STATUS : STATUS)[status]);
-    const marker = statusLabel ? status : active ? 'current' : null;
+    const language = x => H.locale?.text(x) || x;
+    const short = blocked ? '受阻 ' + c.assessment.blocked : dualDecision ? '审批/回答'
+      : enhanced && status === 'awaiting-approval' ? '待审批' : enhanced && status === 'awaiting-answer' ? '待回答'
+      : delivery && delivery !== '验收失败' ? '' : statusLabel;
+    const detail = [display, original !== display && original, showProject && c.project,
+      [language(statusLabel), fmt.rel(c.updatedAt)].filter(Boolean).join(' · '),
+      blocked && c.assessment.reasons?.join('\n')].filter(Boolean).join('\n');
     const el = h('div', {
       class: 'conv' + (active ? ' active' : '') + (c.unread && !active ? ' unread' : '') + (c.archived ? ' is-archived' : ''),
       role: 'button', tabindex: '0', 'data-id': c.id, 'data-status': status, 'data-dual-decision': dualDecision ? 'true' : null,
-      title: showProject && c.project ? `${display} · ${c.project}` : display, 'aria-current': active ? 'page' : null,
+      'aria-label':detail, 'aria-current': active ? 'page' : null,
     });
+    el.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') previewRow(el, 400); });
+    el.addEventListener('pointerleave', hidePreview);
+    el.addEventListener('focus', () => { if (el.matches(':focus-visible')) previewRow(el, 0); });
+    el.addEventListener('blur', hidePreview);
     const origin = String(c.origin || '');
     const tag = origin.startsWith('cron:') ? '定时' : origin.startsWith('bot:') ? '机器人' : '';
     const more = h('button', { type: 'button', class: 'icon-btn xs conv-more', 'aria-label': '更多操作', title: '更多操作' }, icon('more'));
     H.append(el,
       h('span', { class: 'conv-dot st-' + status, 'aria-hidden': 'true' }),
       h('span', { class: 'conv-title', text: display }),
+      h('span', { class: 'conv-meta' },
       showProject && c.project ? h('span', { class: 'conv-project', text: fmt.base(c.project) }) : null,
-      marker ? h('span', { class: 'conv-status st-' + marker, title:blocked ? c.assessment.reasons.join('\n') : null, text: statusLabel || '当前' }) : null,
+      short ? h('span', { class: 'conv-status st-' + status, text:language(short) }) : null,
       tag ? h('span', { class: 'conv-tag', text: tag }) : null,
-      h('span', { class: 'conv-time', text: fmt.rel(c.updatedAt) }),
+      h('span', { class: 'conv-time', text: fmt.rel(c.updatedAt) })),
       more);
     el.addEventListener('click', e => { if (!more.contains(e.target) && !e.target.closest('input')) H.actions.open(c.id); });
     el.addEventListener('keydown', e => {
@@ -308,5 +346,145 @@
     if (ok) await H.actions.remove(c.id);
   }
 
-  H.sidebar = { init, render, schedule, focusSearch: () => search.focus(), item, groupEl };
+  function installOutline({chat,scroller,turnEls,jumpTurn}){
+    const clamp=H.clamp, tr=(zh,en)=>document.documentElement.lang==='en'?en:zh;
+    const nav=h('nav',{class:'turn-index',hidden:true});
+    const rail=h('div',{class:'turn-ticks'});
+    const question=h('strong'), answer=h('span'), position=h('small');
+    const visit=h('button',{type:'button',class:'turn-visit'},position,question,answer);
+    const save=h('button',{type:'button',class:'turn-save'});
+    const card=h('div',{class:'turn-peek',hidden:true},visit,save);
+    nav.append(rail,card);
+    scroller.after(nav);
+    let owner, rows=[], ticks=[], saved=new Set(), current=-1, peek=-1, hideTimer, frame;
+    const key=()=> 'vernier.turnMarks.v1.'+owner;
+    function close(){clearTimeout(hideTimer);card.hidden=true;peek=-1;}
+    function labelMark(){
+      const on=saved.has(rows[peek]?.id);
+      save.setAttribute('aria-pressed',String(on));
+      save.title=on?tr('取消收藏','Remove bookmark'):tr('收藏本轮','Bookmark turn');
+      save.setAttribute('aria-label',save.title);
+    }
+    function preview(i){
+      const t=rows[i];
+      if(!t||t.conversationId!==S.currentId)return;
+      clearTimeout(hideTimer);
+      peek=i;
+      const text=t.blocks?.findLast(b=>b.kind==='text'&&b.text?.trim())?.text;
+      position.textContent=(i+1)+' / '+rows.length;
+      question.textContent=t.userText?.slice(0,220)||tr('附件','Attachments');
+      answer.textContent=text?.slice(0,450).replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[\x60*#]/g,'').trim()||
+        (t.status==='running'?tr('正在处理…','In progress…'):tr('查看本轮记录','View turn'));
+      labelMark();
+      card.hidden=false;
+      const y=ticks[i].getBoundingClientRect().top-nav.getBoundingClientRect().top;
+      card.style.top=Math.max(0,Math.min(y-card.offsetHeight/2+9,nav.clientHeight-card.offsetHeight))+'px';
+    }
+    function go(i){
+      const t=rows[i];
+      if(t&&jumpTurn(t.id)){
+        close();
+        const el=turnEls.get(t.id);
+        el.tabIndex=-1;
+        el.focus({preventScroll:true});
+        mark(i);
+      }
+    }
+    visit.onclick=()=>go(peek);
+    save.onclick=()=>{
+      if(owner!==S.currentId||!rows[peek])return;
+      const id=rows[peek].id;
+      const next=new Set(saved);
+      if(next.has(id))next.delete(id);else next.add(id);
+      try{
+        if(next.size)localStorage.setItem(key(),JSON.stringify([...next]));else localStorage.removeItem(key());
+      }catch{H.toast(tr('无法保存收藏','Bookmark could not be saved'),'warning');return;}
+      saved=next;
+      ticks[peek].classList.toggle('marked',saved.has(id));
+      labelMark();
+    };
+    nav.onpointerenter=()=>clearTimeout(hideTimer);
+    nav.onpointerleave=()=>{hideTimer=setTimeout(close,190);};
+    nav.onfocusout=event=>{if(!nav.contains(event.relatedTarget))close();};
+    nav.onkeydown=ev=>{
+      if(ev.key==='Escape'){
+        ev.stopPropagation();ev.preventDefault();
+        ticks[peek]?.focus({preventScroll:true});close();return;
+      }
+      if(ev.target.parentElement!==rail)return;
+      if(ev.key==='Tab'&&!ev.shiftKey&&peek>=0){
+        ev.preventDefault();save.focus();return;
+      }
+      const i=ticks.indexOf(ev.target);
+      const next={ArrowUp:i-1,ArrowDown:i+1,Home:0,End:rows.length-1}[ev.key];
+      if(!Number.isInteger(next))return;
+      ev.preventDefault();ticks[clamp(next,0,rows.length-1)]?.focus();
+    };
+    function mark(i){
+      if(i<0||i===current||!ticks[i])return;
+      if(ticks[current]){ticks[current].removeAttribute('aria-current');ticks[current].tabIndex=-1;}
+      current=i;
+      const tick=ticks[i];
+      tick.tabIndex=0;
+      tick.setAttribute('aria-current','step');
+      if(nav.matches(':hover')||nav.contains(document.activeElement))return;
+      if(tick.offsetTop<rail.scrollTop||tick.offsetTop+tick.offsetHeight>rail.scrollTop+rail.clientHeight)
+        rail.scrollTop=tick.offsetTop-rail.clientHeight/2;
+    }
+    function follow(){
+      frame=0;
+      if(nav.hidden||!scroller.clientHeight)return;
+      const top=scroller.getBoundingClientRect().top+Math.min(100,scroller.clientHeight*.22);
+      let lo=0,hi=rows.length-1;
+      if(scroller.scrollTop>0&&scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1)lo=hi;
+      // Older turns are in memory even when only the newest page is mounted.
+      while(lo<hi){
+        const m=Math.ceil((lo+hi)/2), el=turnEls.get(rows[m].id);
+        if(!el||el.getBoundingClientRect().top<=top)lo=m;else hi=m-1;
+      }
+      mark(lo);
+    }
+    function schedule(){if(!frame)frame=requestAnimationFrame(follow);}
+    function resize(){
+      nav.style.top=scroller.offsetTop+8+'px';
+      nav.style.height=Math.max(0,scroller.clientHeight-16)+'px';
+      nav.style.setProperty('--peek-width',Math.max(0,Math.min(355,scroller.clientWidth-46))+'px');
+      if(peek>=0)preview(peek);
+      schedule();
+    }
+    function sync(){
+      const next=S.turns.filter(t=>t.conversationId===S.currentId&&!t.hidden&&!t.withdrawnAt);
+      if(owner===S.currentId&&next.length===rows.length&&next.every((t,i)=>rows[i].id===t.id&&rows[i].userText===t.userText)){
+        rows=next;if(peek>=0)preview(peek);schedule();return;
+      }
+      close();owner=S.currentId;rows=next;current=-1;
+      nav.hidden=rows.length===0;
+      nav.setAttribute('aria-label',tr('会话索引','Conversation outline'));
+      saved=new Set();
+      try{const ids=JSON.parse(localStorage.getItem(key()));if(Array.isArray(ids))saved=new Set(ids);}catch{}
+      ticks=rows.map((t,i)=>{
+        const button=h('button',{type:'button',class:'turn-tick',tabindex:'-1',dataset:{turnKey:t.id},
+          'aria-label':(i+1)+' · '+(t.userText?.slice(0,100)||tr('附件','Attachments'))});
+        button.classList.toggle('marked',saved.has(t.id));
+        button.onpointerenter=button.onfocus=()=>preview(i);
+        button.onclick=()=>go(i);
+        return button;
+      });
+      rail.replaceChildren(...ticks);
+      resize();
+    }
+    scroller.addEventListener('scroll',schedule,{passive:true});
+    rail.addEventListener('scroll',()=>{
+      if(peek<0)return;
+      const tick=ticks[peek];
+      if(tick.offsetTop+tick.offsetHeight<=rail.scrollTop||tick.offsetTop>=rail.scrollTop+rail.clientHeight)close();
+      else preview(peek);
+    },{passive:true});
+    new ResizeObserver(resize).observe(scroller);
+    new ResizeObserver(schedule).observe(chat);
+    window.addEventListener('vernier-language',()=>{owner=undefined;sync();});
+    return {sync};
+  }
+
+  H.sidebar = { installOutline, init, render, schedule, focusSearch: () => search.focus(), item, groupEl };
 })();

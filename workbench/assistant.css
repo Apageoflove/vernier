@@ -25,5 +25,5 @@
 .watch-form .market-actions .input{width:auto;max-width:155px}
 .watch-list{display:grid;gap:10px}
 .watch-row{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:10px}
-.watch-row span,.watch-panel p{font-size:13px;color:var(--muted)}
-.watch-log{overflow-wrap:anywhere;white-space:pre-wrap;font:14px/1.7 var(--font-sans);max-height:280px;overflow:auto}
+.watch-row span,.watch-panel p{font-size:var(--fs-caption);color:var(--muted)}
+.watch-log{overflow-wrap:anywhere;white-space:pre-wrap;font:var(--fs-base)/1.7 var(--font-sans);max-height:280px;overflow:auto}

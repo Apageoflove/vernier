@@ -29,6 +29,48 @@ test('duplex run → audio → partial/final → close with cumulative usage',()
   assert.equal(f.frames.at(-1).header.action,'finish-task');assert.equal(f.records.at(-1).firstMs,300);
   assert.equal(f.records.at(-1).official,1);assert.equal(f.records.at(-1).bytes,3200);
 });
+test('uses the configured realtime model',()=>{
+  const f=fixture({model:'custom-realtime'});
+  f.begin();assert.equal(f.frames[0].payload.model,'custom-realtime');f.api.cancel();
+});
+test('custom transcription sends one WAV to the exact endpoint after stop and consumes only returned text',async t=>{
+  const http=require('node:http');
+  const requests=[];
+  const server=http.createServer(async(req,res)=>{
+    const chunks=[];for await(const c of req)chunks.push(c);
+    requests.push({path:req.url,method:req.method,auth:req.headers.authorization,body:Buffer.concat(chunks)});
+    if(req.url==='/redirect'){res.writeHead(307,{location:'/unexpected'}).end();return;}
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({text:'语音输入测试'}));
+  });
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const url='http://127.0.0.1:'+server.address().port;
+  const events=[],rows=[];
+  function run(path='/custom/v1/audio/transcriptions',probe=false,limit=3){
+    let done,ready;
+    const pending=new Promise(ok=>done=ok),started=new Promise(ok=>ready=ok);
+    const db={credentials:()=> 'test-token',snapshot:()=>({used:0,remaining:limit,fingerprint:'test',
+      settings:{protocol:'transcriptions',endpoint:url+path,model:'local/voice',limit}}),record:r=>rows.push({...r})};
+    const task=start(db,e=>{events.push(e);if(e.type==='ready')ready();if(['done','error'].includes(e.type))done(e)},{probe});
+    return {task,pending,started};
+  }
+  assert.throws(()=>run('/custom',false,0),/额度/);
+  const f=run();await f.started;f.task.pcm(new Uint8Array(3200).fill(5));
+  assert.equal(requests.length,0);f.task.finish();f.task.finish();
+  assert.equal((await f.pending).type,'done');assert.equal(requests.length,1);
+  const r=requests[0];assert.equal(r.path,'/custom/v1/audio/transcriptions');assert.equal(r.auth,'Bearer test-token');
+  assert.ok(r.body.includes('local/voice'));const offset=r.body.indexOf('RIFF');assert.ok(offset>0);
+  assert.equal(r.body.readUInt32LE(offset+24),16000);assert.equal(r.body.readUInt32LE(offset+40),3200);
+  assert.equal(rows.at(-1).bytes,3200);assert.equal(rows.at(-1).model,'local/voice');
+  assert.equal(events.find(e=>e.type==='final').text,'语音输入测试');
+  const c=run();await c.started;c.task.pcm(new Uint8Array(40));c.task.cancel();await c.pending;
+  assert.equal(requests.length,1);assert.equal(rows.at(-1).bytes,0);
+  const p=run('/probe',true);assert.equal((await p.pending).type,'done');
+  assert.equal(requests.at(-1).method,'OPTIONS');assert.equal(requests.at(-1).body.length,0);
+  const d=run('/redirect');await d.started;d.task.pcm(new Uint8Array(80));d.task.finish();
+  assert.equal((await d.pending).type,'error');assert.equal(requests.length,3);
+  assert.ok(!JSON.stringify(events).includes('test-token'));
+});
 test('quota blocks before sending, warns and drains exactly once',()=>{
   assert.throws(()=>fixture({limit:0}),/额度/);assert.throws(()=>fixture({limit:.5}),/额度/);
   const f=fixture({limit:1});f.begin();

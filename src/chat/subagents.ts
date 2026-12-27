@@ -1415,9 +1415,10 @@ export function subagentExtension(options: SubagentExtensionOptions = {}): Route
     const prepared=strategy?(lazy?{agent:lazy.agent,readAbility:undefined}:prepareAssignment(profile,task,settings)):null;
     const agent=prepared?.agent;
     const pin=resolveChildModel(profile,settings,null);
-    const route=strategy && agent ? routeSubagentModel(agent,task,strategy,ctx.models.list(),
-      ctx.store.listTurns(conversationId).filter(t=>t.id!==ctx.turnId()),pin) : null;
-    if(strategy && !route)return blocked('子代理 '+profile.name+' 没有兼容的 Magpie 模型，请检查角色绑定。');
+    const pool=native ? ctx.models.autoPool?.() : undefined;
+    const route=strategy && agent ? routeSubagentModel(agent,task,strategy,pool?.models??ctx.models.list(),
+      ctx.store.listTurns(conversationId).filter(t=>t.id!==ctx.turnId()),pin,pool?.tiers) : null;
+    if(strategy && !route)return blocked('子代理 '+profile.name+' 没有兼容的已授权模型，请检查角色绑定和 Auto 设置。');
     const modelId = route?.primary.id ?? resolveChildModel(profile, settings, ctx.conversation.modelId);
     const modelSource:ChildModelSource = route&&!pin?'host':resolveChildModelSource(profile, settings, ctx.conversation.modelId);
     const selected=route && ctx.models.get(route.primary.id);
@@ -1630,7 +1631,8 @@ export function subagentExtension(options: SubagentExtensionOptions = {}): Route
         const outage=result.status==='failed'&&/429|502|503|504|超时|服务不可用|overload|timeout|unavailable/i.test(lastErrorMessage(result.blocks)??'');
         const empty=result.status==='completed'&&!candidateText(result.text)||result.status==='failed'&&/续写无进展|缺少完整子代理正文/.test(lastErrorMessage(result.blocks)??'');
         const fallback=route&&(outage?route.alternate:uncertain||empty?route.upgrade??route.alternate:undefined);
-        if(safeRetry&&fallback&&child.execution&&ctx.models.get(fallback.id)?.toolCall){
+        if(safeRetry&&fallback&&child.execution&&ctx.models.get(fallback.id)?.toolCall&&
+           (!pool||ctx.models.autoPool?.().tiers.get(fallback.id)===fallback.tier)){
           const first=result;
           const why=(outage?'通道异常':empty?'无有效正文':'结果不确定')+' · '+modelId+' → '+fallback.id+' · '+fallback.thinking;
           delegation.reason=reason+' · '+why;

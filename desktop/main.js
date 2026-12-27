@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, Notification, dialog, shell, ipcMain, nativeImage, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, Notification, dialog, shell, ipcMain, nativeImage, nativeTheme, session } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -302,14 +302,11 @@ function run() {
     win.setMenuBarVisibility(false);
     win.once('ready-to-show', () => {
       stage('paint');
-      win.show();
-      // Windows refuses focus to a process the user did not just click; raise and flash so the window is not lost behind others.
-      if (!win.isFocused()) {
-        win.setAlwaysOnTop(true);
-        setTimeout(() => { if (!win.isDestroyed()) win.setAlwaysOnTop(false); }, 1500);
-        win.flashFrame(true);
-        win.once('focus', () => win.flashFrame(false));
-      }
+      // The signed launcher verifies ownership of a visible window before
+      // admitting the backend. Timing probes must not take keyboard focus.
+      if (process.argv.includes('--start-in-tray')) return;
+      if (profiling) win.showInactive();
+      else win.show();
     });
     win.on('close', (event) => {
       if (quitting) return;
@@ -328,6 +325,9 @@ function run() {
       openExternal(url);
     };
     wc.on('did-start-navigation', (_e,_url,inPlace,main) => { if (main && !inPlace) cancelVoice(); });
+    wc.on('did-start-navigation',(_e,_url,inPlace,main)=>{if(main&&!inPlace)closeSite();});
+    wc.on('render-process-gone',closeSite);
+    wc.on('destroyed',closeSite);
     wc.on('render-process-gone', cancelVoice);
     wc.on('destroyed', cancelVoice);
     wc.on('will-navigate', guard);
@@ -558,6 +558,110 @@ function run() {
     const stamp = Date.now();
     const mac = createHmac('sha256', researchApprovalSecret).update(JSON.stringify([sessionId, runId, action, digest, stamp])).digest('hex');
     return stamp + '.' + mac;
+  });
+  // A site gets its own temporary browser session, no preload and no access to
+  // the workbench API. Keep the native view below a permanent host-owned address bar.
+  let guest=null;
+  function closeSite(){
+    const old=guest;
+    guest=null;
+    if(!old)return;
+    if(!old.owner.isDestroyed())old.owner.contentView.removeChildView(old.view);
+    if(!old.view.webContents.isDestroyed())old.view.webContents.close({waitForBeforeUnload:false});
+  }
+  function siteBounds(rect){
+    const [width,height]=win.getContentSize(),scale=win.webContents.getZoomFactor();
+    if(!rect||!['x','y','width','height'].every(k=>Number.isFinite(rect[k])))return null;
+    const x=Math.max(0,Math.ceil(rect.x*scale)),y=Math.max(70,Math.ceil(rect.y*scale));
+    const w=Math.min(width-x,Math.floor(rect.width*scale)),h=Math.min(height-y,Math.floor(rect.height*scale));
+    return w>=100&&h>=64?{x,y,width:w,height:h}:null;
+  }
+  function siteURL(raw){
+    if(typeof raw!=='string'||raw.length>8192)return null;
+    try{
+      const url=new URL(raw),local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+      if(url.username||url.password||isBackendUrl(url.href)||url.port===new URL(backendOrigin).port&&local)return null;
+      if(url.protocol!=='https:'&&!(local&&url.protocol==='http:'))return null;
+      if(!local&&/^(?:127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|\[|localhost\.)/.test(url.hostname))return null;
+      return {url,local};
+    }catch{return null;}
+  }
+  ipcMain.handle('desktop:site',(event,action,arg={})=>{
+    if(event.sender!==win?.webContents||event.senderFrame!==event.sender.mainFrame||!fromBackendPage(event))return false;
+    if(action==='close'){closeSite();return true;}
+    if(action==='open'){
+      const site=siteURL(arg.url),bounds=siteBounds(arg.bounds);
+      if(!site||!bounds)return false;
+      closeSite();
+      const partition='site-'+require('node:crypto').randomUUID();
+      const isolated=session.fromPartition(partition,{cache:false});
+      isolated.setPermissionRequestHandler((_wc,_permission,reply)=>reply(false));
+      isolated.setPermissionCheckHandler(()=>false);
+      isolated.on('will-download',e=>e.preventDefault());
+      const allowed=raw=>{
+        const target=siteURL(raw);
+        return target && (target.url.origin===site.url.origin||!site.local&&!target.local);
+      };
+      isolated.webRequest.onBeforeRequest((details,reply)=>{
+        const raw=details.url;
+        // Dev servers may establish a hot-reload socket only on their explicit origin.
+        const url=raw.replace(/^ws(s?):/,'http$1:');
+        reply({cancel:!(allowed(url)||/^(?:blob:|data:)/.test(raw)&&details.resourceType!=='mainFrame')});
+      });
+      const view=new WebContentsView({webPreferences:{partition,sandbox:true,nodeIntegration:false,contextIsolation:true,webSecurity:true,
+        defaultEncoding:'UTF-8',allowRunningInsecureContent:false,webviewTag:false,devTools:false,disableDialogs:true}});
+      // An unpainted guest is white by default. Keep the host visible until the
+      // document is ready and remember if an overlay covered it during load.
+      view.setVisible(false);
+      // Match the standard light browser canvas under transparent pages with default black text.
+      view.setBackgroundColor('#ffffff');
+      const wc=view.webContents;
+      guest={view,owner:win,ready:false,visible:true};
+      wc.on('dom-ready',()=>{
+        if(guest?.view!==view)return;
+        guest.ready=true;
+        if(guest.visible)view.setVisible(true);
+      });
+      const notify=(status,url=wc.getURL())=>{
+        if(guest?.view!==view||event.sender.isDestroyed())return;
+        event.sender.send('desktop:site-state',{status,url:allowed(url)?url:site.url.href,back:wc.navigationHistory.canGoBack(),forward:wc.navigationHistory.canGoForward()});
+      };
+      wc.setWindowOpenHandler(()=>({action:'deny'}));
+      wc.on('will-navigate',(e,url)=>{if(!allowed(url)){e.preventDefault();notify('blocked');}});
+      wc.on('did-navigate',(_e,url)=>notify('ready',url));
+      wc.on('did-finish-load',()=>notify('ready'));
+      wc.on('did-navigate-in-page',(_e,url,main)=>{if(main)notify('ready',url);});
+      wc.on('did-fail-load',(_e,code,_text,_url,main)=>{if(main&&code!==-3)notify('failed');});
+      wc.on('render-process-gone',()=>{notify('failed');closeSite();});
+      win.contentView.addChildView(view);
+      view.setBounds(bounds);
+      void wc.loadURL(site.url.href).catch(()=>{if(guest?.view===view)notify('failed');});
+      return true;
+    }
+    if(!guest)return false;
+    const wc=guest.view.webContents;
+    if(action==='bounds'){
+      const bounds=siteBounds(arg);
+      if(bounds)guest.view.setBounds(bounds);
+      if(guest.visible!==!!bounds){
+        guest.visible=!!bounds;
+        guest.view.setVisible(guest.ready&&guest.visible);
+      }
+    }else if(action==='back'&&wc.navigationHistory.canGoBack())wc.navigationHistory.goBack();
+    else if(action==='forward'&&wc.navigationHistory.canGoForward())wc.navigationHistory.goForward();
+    else if(action==='reload')wc.reload();
+    return true;
+  });
+  // File data already passed the scoped explorer. The renderer cannot nominate a destination.
+  ipcMain.handle('desktop:save-artifact', async (event, name, bytes) => {
+    if (!fromBackendPage(event) || event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        typeof name !== 'string' || !name || name.length>255 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[ .]$/.test(name) ||
+        !(bytes instanceof ArrayBuffer) || bytes.byteLength>64*1024*1024) throw Error('无效的文件请求');
+    const result=await dialog.showSaveDialog(win,{title:'保存副本',defaultPath:path.join(dataRoot,name),
+      properties:['showOverwriteConfirmation','dontAddToRecent']});
+    if(result.canceled || !result.filePath)return false;
+    await fs.promises.writeFile(result.filePath,Buffer.from(bytes));
+    return true;
   });
   ipcMain.handle('desktop:save-transcript', async (event, id, text) => {
     const trusted = fromBackendPage(event) && event.sender === win?.webContents && event.senderFrame === event.sender.mainFrame;

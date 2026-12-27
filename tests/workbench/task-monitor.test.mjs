@@ -141,7 +141,8 @@ test('run pane uses recorded current-turn facts and locates the exact card acros
     await monitor.getByText('核对文件', { exact: true }).waitFor();
     assert.doesNotMatch(await monitor.innerText(), /历史待办已完成|已取消的问题|验证通过/);
     assert.equal(await monitor.locator('progress, [role=progressbar], .progress').count(), 0);
-    assert.equal(await page.locator('.panel-tabs [role=tab]').count(), 5);
+    assert.deepEqual(await page.locator('.panel-tabs [role=tab]').evaluateAll(tabs => tabs.map(t => t.dataset.tab)),
+      ['changes','files','site','agents','todo','research']);
     const passiveRequests = requests.length;
 
     const pending = monitor.getByRole('button', { name: /待回答.*选择哪条验收路径/ });

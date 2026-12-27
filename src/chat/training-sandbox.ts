@@ -4,13 +4,11 @@ import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
   realpathSync, writeFileSync } from 'node:fs';
 import { win32 as path } from 'node:path';
-import { runWindowsMxc } from '../execution/windows-mxc.ts';
+import { runWindowsMxc, desktopExecutor, desktopNode as nodePath } from '../execution/windows-mxc.ts';
 import { compileCase, proposeCandidates, replayCandidates, replayPolicy, uniqueCases, type proposePolicy } from './training-replay.ts';
 
-const nodePath = path.normalize('E:/LLMLocal/mcp/runtime/node/node.exe');
 const nodeDigest = 'b3094d0b49f9ad602262a9921551737bb97637c05dd357a06ae98188d7290aa3';
 const tempRoot = path.normalize('E:/agent/codex/tmp');
-const desktopExecutor = path.join(tempRoot, 'trutina-desktop/tools/wxc-exec.exe');
 const policy = new URL('./training-replay.ts', import.meta.url);
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 // These two historical hashes differ only by the checkout's line endings.

@@ -10,7 +10,7 @@ export const capabilities=[['vision','图片'],['video','视频'],['toolCall','�
 export const numeric=[['contextWindow','上下文窗口'],['maxOutputTokens','最大输出']] as const;
 export type MetaKey=(typeof numeric)[number][0]|(typeof capabilities)[number][0];
 type Origin='auto'|'user'|'unknown';
-export type Metadata={id:string;label?:string;manual?:boolean;selected?:boolean;missing?:boolean;contextWindow?:number;
+export type Metadata={id:string;autoBilling?:'plan'|'free'|'metered';label?:string;manual?:boolean;selected?:boolean;missing?:boolean;contextWindow?:number;
   maxOutputTokens?:number;vision?:boolean;video?:boolean;toolCall?:boolean;reasoning?:boolean;sources?:Partial<Record<MetaKey,Origin>>;
   supportedReasoningLevels?:string[];reasoningSubset?:string[];reasoningOffMode?:string};
 export type ModelRow=Metadata & {selected:boolean;sources:Partial<Record<MetaKey,Origin>>;reasoningText?:string};
@@ -44,6 +44,7 @@ export function collectModels(rows:ModelRow[],selectedOnly=true):Metadata[]{
     const model:Metadata={id:row.id};
     if(row.label)model.label=row.label;
     if(row.manual)model.manual=true;
+    if(row.selected && row.autoBilling)model.autoBilling=row.autoBilling;
     for(const [key] of [...numeric,...capabilities]){
       if(row[key]==null)continue;
       Object.assign(model,{[key]:row[key]});
@@ -62,7 +63,10 @@ export function mergeRows(current:ModelRow[],fetched:Metadata[]):ModelRow[]{
     const old=prior.get(m.id);
     prior.delete(m.id);
     const row:ModelRow={...m,selected:old?.selected??!!m.selected,sources:{...m.sources}};
+    // A remote /models response may describe capabilities, never billing consent.
+    delete row.autoBilling;
     if(old){
+      if(old.selected && old.autoBilling)row.autoBilling=old.autoBilling;
       for(const [key] of [...numeric,...capabilities])if(old.sources[key]==='user'){
         Object.assign(row,{[key]:old[key]});row.sources[key]='user';
       }

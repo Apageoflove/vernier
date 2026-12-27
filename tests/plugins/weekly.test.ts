@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import {strict as assert} from 'node:assert';
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {weekly} from '../../src/plugins/weekly.ts';
+test('planner persists across reopen, limits dates, rejects lost updates and keeps other weeks separate',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'weekly-'));
+  const req=(op:string,payload={})=>weekly(dir,{op,start:'2026-12-28',...payload});
+  assert.deepEqual(req('list'),[]);
+  const form={title:' 核对发布说明 ',day:'2027-01-03',important:true};
+  const [task]=req('add',form);
+  assert.equal(req('list')[0].title,'核对发布说明');
+  assert.equal(req('list',{start:'2027-01-04'}).length,0);
+  const ref={task:task.id,revision:1};
+  assert.equal(req('check',ref)[0].done,1);
+  assert.throws(()=>req('remove',ref),/变化/);
+  assert.throws(()=>req('remove',{...ref,revision:2,start:'2027-01-04'}),/变化/);
+  assert.equal(req('edit',{...form,...ref,revision:2,title:'计划 B',day:'2026-12-29'})[0].title,'计划 B');
+  assert.throws(()=>req('add',{...form,day:'2027-01-04'}));
+  assert.throws(()=>req('add',{...form,title:'x'.repeat(181)}));
+  assert.throws(()=>req('add',{...form,important:'false'}));
+  assert.throws(()=>req('list',{start:'2026-02-29'}));
+  assert.throws(()=>req('reset'));
+  assert.deepEqual(req('remove',{...ref,revision:3}),[]);
+});

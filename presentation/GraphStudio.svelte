@@ -1,7 +1,7 @@
 <script lang="ts">
  import {deliveryLabel,type Turn} from './chat-model.ts';
  import {onMount,tick} from 'svelte';
- import {complex,propose,payload,positions,runtimeTree,diffPairs,files,roles,labels,type Board,type Draft,type Unit} from './graph-view.ts';
+ import {complex,propose,payload,positions,runtimeTree,connectedRuns,traceRow,traceLinks,fileKey,type TraceRow,diffPairs,files,roles,labels,type Board,type Draft,type Unit} from './graph-view.ts';
  let {H,chat}:{H:any;chat:HTMLElement}=$props();
  type View='linear'|'split'|'canvas';
  let mode=$state<View>('linear'),cid=$state(''),suggest=$state(false),hidden=$state(false);
@@ -20,13 +20,35 @@
  }
  let manual=$state(false),live=$state.raw<any>(null),clock=$state(Date.now());
  let picked=$state('');
- let tree=$derived(runtimeTree(live?.items??[],live?.steps??[],pinned?[]:jobs));
+ let collapsed=$state(false), following=$state(true),projectMode=$state(false);
+ let expanded=$state.raw(new Set<string>()), reveal=$state.raw(new Set<string>());
+ let selectedHistory=$state.raw<any>(null), scope=$state.raw<{branch:string;state:string;parentBranch?:string|null}>({branch:'',state:''});
+ let explicitScope=false,overview=$state(false),previewTicket=0;
+ let previews=$state.raw(new Map<string,ReturnType<typeof runtimeTree>>());
+ let localRows=$state.raw<TraceRow[]>([]),others=$state.raw<TraceRow[]>([]);
+ let historyBusy=$state(false), historyError=$state(''), historyTicket=0, inspectTicket=0;
+ let lastFocus='', historyTimer:ReturnType<typeof setTimeout>|undefined;
+ let rows=$derived(projectMode?[...localRows,...others].sort((a,b)=>a.startedAt.localeCompare(b.startedAt)):localRows);
+ let links=$derived(traceLinks(rows));
+ let rowIndex=$derived(rows.findIndex(r=>r.id===live?.id));
+ let currentProject=$derived(rows[rowIndex]?.project||'');
+ let currentLinks=$derived(links[rowIndex]??[]);
+ // While revising a file, keep that step visible even after its surrounding batch folds.
+ let highlighted=$derived.by(()=>{
+   if(reveal.size||pinned||!live?.running)return reveal;
+   const files=rows[rowIndex]?.files??[];
+   const last=fileKey(currentProject,files.at(-1));
+   return last&&currentLinks.some(link=>link.paths.includes(last))?new Set([last]):reveal;
+ });
+ let activeTree=$derived(runtimeTree(live?.items??[],live?.steps??[],pinned?[]:jobs,{expanded,reveal:highlighted,project:currentProject,flow:rows.length>1||!!rows[0]?.branch}));
+ let tree=$derived(connectedRuns(rows,links,rowIndex,activeTree,previews,overview));
+
  let showLive=$derived(!manual&&(!!pinned||!board||live?.id!==board.id));
  let detail=$derived(tree.branches.flatMap(g=>g.points).find(p=>p.id===picked));
  // Refit only when the layout grows, never on every elapsed-time tick.
  $effect(()=>{
    const w=tree.width,h=tree.height;
-   if(showLive&&w&&h&&scroller&&fitViewport)void fit();
+   if(showLive&&!following&&!collapsed&&w&&h&&scroller&&fitViewport)void fit();
  });
  let editing=$state(true),goal=$state(''),drafts=$state<Draft[]>([]),selected=$state(''),error=$state(''),pending=$state(false);
  let revision=$state(''),extending=$state(false),changing=$state(false),patch=$state(''),file=$state(0),partial=$state(false),proof=$state(''),checked=$state('');
@@ -44,10 +66,136 @@
    const current=board?.nodes.find(n=>n.requestId===old.requestId);
    return current&&(old.task!==current.task||old.attempt!==current.attempt);
  }).map(n=>n.requestId)));
+ // Read summaries, publishing all pages together so refresh cannot drop older lanes.
+ async function loadHistory(){
+   if(!cid||!H.api.projectHistory||(!projectMode&&explicitScope)||H.current()?.origin&&H.current().origin!=='user')return;
+   const ticket=++historyTicket,owner=cid;
+   historyBusy=true;historyError='';
+   try{
+     const records=new Map<string,TraceRow>();
+     let before=0;
+     do{
+       const result=await H.api.projectHistory(owner,before);
+       if(owner!==cid||ticket!==historyTicket||mode==='linear')return;
+       if(!Array.isArray(result?.turns))throw Error();
+       if(!before){
+         if(!explicitScope)projectMode=!!result.scope?.hasWorktrees;
+         scope=result.scope||{branch:'',state:''};
+         if(!projectMode){
+           others=[];previews=new Map();
+           if(selectedHistory)inspectTurn('');
+           return;
+         }
+       }
+       for(const row of result.turns)records.set(row.id,row);
+       if(!Number.isSafeInteger(result.next)||result.next<0||before&&result.next>=before)throw Error();
+       before=result.next;
+     }while(before);
+     others=[...records.values()].reverse();
+     // A preview is an inspection snapshot. Drop it when a checkout is discarded or changes.
+     previews=new Map([...previews].filter(([id])=>localRows.some(r=>r.id===id)||records.has(id)));
+     if(selectedHistory&&!records.has(selectedHistory.id))inspectTurn('');
+     refreshLive();
+   }catch{if(ticket===historyTicket&&projectMode)historyError='项目记录未完整加载，请刷新';}
+   finally{if(ticket===historyTicket)historyBusy=false;}
+ }
+ function setProject(value:boolean){
+   explicitScope=true;projectMode=value;previewTicket++;previews=new Map();
+   if(value)void loadHistory();
+   else{historyTicket++;historyBusy=false;historyError='';others=[];inspectTicket++;if(selectedHistory)inspectTurn('');}
+ }
+ // Reading another chat on this canvas never switches the composer or enables dispatch.
+ async function readRow(row:TraceRow){
+   if(row.conversationId===cid)return H.state.turns.find((t:Turn)=>!t.hidden&&t.id===row.id&&t.conversationId===cid);
+   const {conversation,turns}=await H.api.conversation(row.conversationId);
+   if(!projectMode||!others.some(r=>r.id===row.id&&r.conversationId===row.conversationId)||
+      conversation.id!==row.conversationId||conversation.origin!=='user'||conversation.project!==row.project||conversation.archived)return;
+   return turns.find((t:Turn)=>!t.hidden&&t.id===row.id&&t.conversationId===row.conversationId);
+ }
+ async function reviewRow(row:TraceRow,paths:string[]=[]){
+   if(row.conversationId===cid){inspectTurn(row.id,paths);return;}
+   const ticket=++inspectTicket;
+   try{
+     const t=await readRow(row);
+     if(ticket!==inspectTicket||mode==='linear')return;
+     if(!t)throw Error();
+     inspectTurn(row.id,paths,t);
+   }catch{if(ticket===inspectTicket)historyError='此轮已不可用，请刷新项目记录';}
+ }
+ async function togglePreview(row:TraceRow){
+   const ticket=++previewTicket;
+   const point=tree.cards.find(c=>c.row.id===row.id);
+   if(!point||!scroller)return;
+   const offset=point.cy*zoom-scroller.scrollTop;
+   following=false;fitViewport=false;
+   try{
+     const next=new Map(previews);
+     if(!next.delete(row.id)){
+       const t=await readRow(row);
+       if(ticket!==previewTicket||mode==='linear')return;
+       if(!t)throw Error();
+       const steps=t.blocks.filter((b:any)=>b.kind==='subagent'||b.kind==='tool');
+       next.set(row.id,runtimeTree(t.blocks.findLast((b:any)=>b.kind==='todo')?.items??[],steps,[],{flow:true,project:row.project}));
+     }
+     previews=next;
+     await tick();
+     const anchor=tree.cards.find(c=>c.row.id===row.id);
+     if(anchor&&scroller&&ticket===previewTicket)scroller.scrollTop=anchor.cy*zoom-offset;
+   }catch{if(ticket===previewTicket)historyError='此轮已不可用，请刷新项目记录';}
+ }
+ function toggleOverview(){
+   overview=!overview;picked='';following=false;lastFocus='';
+   void tick().then(()=>{if(overview)void fit();else void center(undefined,1);});
+ }
+ function layoutMini(mini:boolean){
+   collapsed=mini;
+   chat.dataset.studio=mini?'mini':mode;
+   for(const el of Array.from(chat.children))if(el instanceof HTMLElement&&!el.classList.contains('studio'))el.inert=!mini&&mode==='canvas';
+   lastFocus='';
+   if(!mini)void tick().then(()=>{if(following&&showLive)track(true);else if(fitViewport)void fit();});
+ }
+ function pointFile(p:any){return fileKey(currentProject,p.item.args?.path);}
+ function clickNode(p:any){
+   following=false;fitViewport=false;
+   if(p.group){
+     const next=new Set(expanded);
+     if(next.has(p.id))next.delete(p.id);else next.add(p.id);
+     expanded=next;picked='';
+     void tick().then(()=>center(p.id,Math.max(.85,zoom)));
+   }else picked=picked===p.id?'':p.id;
+ }
+ function focusProgress(){
+   overview=false;following=true;fitViewport=false;picked='';lastFocus='';
+   if(pinned)inspectTurn('');
+   else void tick().then(()=>track(true));
+ }
+ function track(force=false){
+   if(!showLive||!scroller||collapsed||!live||!following)return;
+   const points=tree.branches.flatMap(g=>g.points);
+   let best=points.findLast(p=>reveal.has(pointFile(p)));
+   if(!best&&(live.running||rows.length===1)){
+     let priority=-1,time=-1;
+     for(const p of points){
+       const running=['running','in_progress'].includes(p.status);
+       const weight=running?(p.item.kind==='tool'?5:4):p.item.kind==='tool'||p.group?3:p.status!=='pending'?2:0;
+       const at=Date.parse(p.item.endedAt||p.item.startedAt||'')||0;
+       if(weight>priority||weight===priority&&at>=time){best=p;time=at;priority=weight;}
+     }
+   }
+   const key=[live.id,tree.rootX,tree.rootY,best?.id,best?.x,best?.y,best?.status,tree.width,tree.height].join('/');
+   if(!force&&lastFocus===key)return;
+   lastFocus=key;
+   // Keep tiny nodes readable on long runs, with enough room for the run controls.
+   const scale=Math.min(1,(scroller.clientWidth-32)/tree.width,(scroller.clientHeight-96)/tree.height);
+   void center(best?.id,Math.max(.83,scale),false,true);
+ }
+ $effect(()=>{
+   if(!collapsed&&showLive&&following&&scroller&&tree&&live)track();
+ });
  function pan(el:HTMLElement){
    const down=(e:PointerEvent)=>{
      if(e.button!==0||(e.target as Element).closest('button'))return;
-     fitViewport=false;
+     following=false;fitViewport=false;
      el.setPointerCapture(e.pointerId);
      drag={id:e.pointerId,x:e.clientX+el.scrollLeft,y:e.clientY+el.scrollTop};
      el.classList.add('grabbing');
@@ -58,6 +206,7 @@
    };
    // Pointer-anchored zoom keeps the node under the cursor stationary.
    const wheel=async(e:WheelEvent)=>{
+     following=false;fitViewport=false;
      if(!(e.ctrlKey||e.metaKey)||!e.deltaY)return;
      e.preventDefault();
      const box=el.getBoundingClientRect(),x=e.clientX-box.left,y=e.clientY-box.top;
@@ -75,6 +224,7 @@
    // deliberately pans, zooms, or focuses an individual node.
    fitViewport=true;
    const observer=new ResizeObserver(()=>{
+     if(showLive&&following&&el===scroller){track(true);return;}
      if(fitViewport && el.clientWidth && el.clientHeight && scroller===el)
        void fit();
    });
@@ -85,14 +235,17 @@
    if(!scroller)return;
    return center(undefined,Math.min(1,Math.max(1,scroller.clientWidth-(showLive?32:0))/dimensions.width,Math.max(1,scroller.clientHeight-(showLive?132:54))/dimensions.height),true);
  }
- async function center(id?:string,scale=zoom,fitting=false){
+ async function center(id?:string,scale=zoom,fitting=false,tracking=false){
+   if(showLive&&!tracking)following=false;
    fitViewport=fitting;
    zoom=Math.min(2,Math.max(.25,Math.round(scale*100)/100));
    await tick();
    if(!scroller)return;
    const pos=showLive?tree.branches.flatMap(g=>g.points).find(p=>p.id===id):view.points.find(p=>p.n.requestId===id);
-   scroller.scrollTo({left:(pos?pos.x+100:dimensions.width/2)*zoom-scroller.clientWidth/2,
-     top:(pos?pos.y+48:dimensions.height/2)*zoom-scroller.clientHeight/2});
+   const root=showLive&&!fitting;
+   const x=pos?pos.x+100:root?tree.rootX+128:dimensions.width/2;
+   const y=pos?pos.y+38:root?tree.rootY+38:dimensions.height/2;
+   scroller.scrollTo({left:x*zoom-scroller.clientWidth/2+16,top:y*zoom-scroller.clientHeight/2+(showLive?66:0)});
  }
  function navigate(e:KeyboardEvent,id:string){
    if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
@@ -122,11 +275,20 @@
  }
  function clearProof(){patch='';checked='';proof='';partial=false;file=0;changing=false;history=false;}
  function select(id:string){selected=id;clearProof();}
+ let openingChild='';
  function reset(){
+   const keep=mode!=='linear'&&!manual&&!!H.state.currentId&&(openingChild===H.state.currentId||
+     (projectMode&&others.some(r=>r.conversationId===H.state.currentId)));
+   openingChild='';
    pinned='';advanced=false;choicesByTurn=[];picked='';
+   projectMode=false;historyTicket++;inspectTicket++;historyBusy=false;historyError='';scope={branch:'',state:''};
+   others=[];localRows=[];selectedHistory=null;expanded=new Set();reveal=new Set();lastFocus='';following=true;explicitScope=false;overview=false;previews=new Map();previewTicket++;
    jobs=[];manual=false;live=null;generation++;serial++;pending=false;board=null;error='';editing=true;clearProof();goal='';drafts=[];selected='';
    cid=H.state.currentId||'';policy=0;grant=0;paths=[];suggest=false;
-   if(mode!=='linear')void switchView('linear');
+   if(keep){
+     const owner=cid;
+     queueMicrotask(()=>{if(cid===owner&&mode!=='linear'){refreshLive();void loadHistory();void load(true);}});
+   }else if(mode!=='linear')void switchView('linear');
    suggestPlan();
  }
  function prepare(){
@@ -153,12 +315,11 @@
    const scroll=document.getElementById('chat-scroll');
    const y=scroll?.scrollTop??0;
    if(to!=='linear'&&H.layout.rightOpen?.())H.layout.toggleRight(false,false);
-   mode=to;chat.dataset.studio=mode;
-   for(const el of Array.from(chat.children))if(el instanceof HTMLElement&&!el.classList.contains('studio'))el.inert=to==='canvas';
+   mode=to;layoutMini(false);
    if(to!=='linear'){
      refreshLive();void refreshJobs();if(!drafts.length)prepare();
      cid=H.state.currentId||'';
-     void load(true);
+     void load(true);void loadHistory();
    }
    await tick();if(scroll)scroll.scrollTop=y;
  }
@@ -199,12 +360,23 @@
    }catch(e){if(epoch===generation)error=(e as Error).message;}
    finally{if(epoch===generation)pending=false;}
  }
+ const rowCache=new WeakMap<Turn,{blocks:Turn['blocks'];length:number;scope:typeof scope;value:TraceRow}>();
  function refreshLive(){
    const visible:Turn[]=(H.state.turns??[]).filter((t:Turn)=>!t.hidden&&t.conversationId===H.state.currentId);
    const latest=visible.at(-1);
    const signature=latest?[latest.id,latest.status,latest.blocks.length,latest.endedAt].join('/'):'';
    choicesByTurn=visible.map((row,i)=>({id:row.id,title:(i+1)+' · '+(row.userText||'空白消息').replace(/\s+/g,' ').slice(0,55)}));
-   const t=pinned?visible.find(row=>row.id===pinned):latest;
+   const project=H.current()?.project||'';
+   // Closed turns are immutable until the host replaces their block list or revision.
+   localRows=visible.map(row=>{
+     const old=rowCache.get(row);
+     if(old&&row.status!=='running'&&old.blocks===row.blocks&&old.length===row.blocks.length&&
+       old.scope===scope&&old.value.project===project&&old.value.status===(row.undone?'undone':row.status))return old.value;
+     const value={...traceRow(row as any,project,scope.branch,scope.state),parentBranch:scope.parentBranch};
+     rowCache.set(row,{blocks:row.blocks,length:row.blocks.length,scope,value});
+     return value;
+   });
+   const t=selectedHistory??(pinned?visible.find(row=>row.id===pinned):latest);
    if(!t){live=null;picked='';return;}
    if(pinned&&live?.id===pinned){
      if(anchor!==signature)advanced=true;
@@ -215,11 +387,12 @@
    const phase=t.undone?'已撤销':t.status==='running'?H.stopLabel?.(t)||'执行中':deliveryLabel(assessment)||H.stopLabel?.(t)||'已结束';
    const items=t.blocks.findLast(b=>b.kind==='todo')?.items??[];
    const steps=t.blocks.filter(b=>b.kind==='tool'||b.kind==='subagent');
-   if(live?.id!==t.id)picked='';
+   if(live?.id!==t.id){picked='';expanded=new Set();if(!pinned)reveal=new Set();}
    live={id:t.id,phase,assessment,archived:!!H.current()?.archived,canResume:!t.undone&&['incomplete','aborted','error'].includes(t.status),model:t.modelId,title:t.userText,running:!pinned&&t.status==='running',start:t.startedAt,end:t.endedAt||(pinned?new Date(snapshotAt).toISOString():undefined),
      items:items.map((i:any)=>({...i})),steps:steps.map((b:any)=>({...b}))};
  }
- function inspectTurn(id:string){
+ function inspectTurn(id:string,paths:string[]=[],foreign:any=null){
+   inspectTicket++;previewTicket++;overview=false;selectedHistory=foreign;reveal=new Set(paths);following=true;lastFocus='';
    pinned=id;
    advanced=false;
    snapshotAt=Date.now();
@@ -227,7 +400,7 @@
    refreshLive();
    if(!pinned)void refreshJobs();
  }
- const states:Record<string,string>={done:'调用完成',completed:'已完成',failed:'失败',killed:'已停止',error:'出错',denied:'已拒绝',pending:'待处理'};
+ const states:Record<string,string>={running:'执行中',in_progress:'进行中',done:'调用完成',completed:'已完成',failed:'失败',killed:'已停止',error:'出错',denied:'已拒绝',pending:'待处理'};
  function elapsed(start:string|undefined,end:string|undefined,now:number){
    if(!start)return "";
    const ms=(end?Date.parse(end):now)-Date.parse(start);
@@ -259,13 +432,36 @@
      const ev=(event as CustomEvent).detail;
      if(mode!=='linear'&&!manual&&['block','turn','conversation'].includes(ev?.type)){
        if(pinned&&(ev?.conversationId??ev?.turn?.conversationId)===cid&&['block','turn'].includes(ev.type))advanced=true;
+       const source=ev.conversationId??ev.turn?.conversationId??ev.conversation?.id;
+       if(source&&source!==cid&&(projectMode||!explicitScope)&&!historyTimer){
+         historyTimer=setTimeout(()=>{historyTimer=undefined;if(mode!=='linear'&&!historyBusy)void loadHistory();},850);
+       }
+       if(ev?.type==='block'||ev?.type==='turn'){
+         const changedId=ev.turnId??ev.turn?.id;
+         const changed=H.state.turns.find((t:Turn)=>t.id===changedId);
+         if(changed)rowCache.delete(changed);
+       }
        queueMicrotask(refreshLive);
      }
      if(ev?.type==='supervisor_run'&&ev.conversationId===cid&&ev.payload?.operation==='graph')void load();
    };
    const update=()=>{hidden=chat.hidden||!!H.assistant?.active?.();if(hidden&&mode!=='linear')void switchView('linear');};
-   const reopen=()=>{if(mode!=='linear')void load(true);};
+   const worktreeChanged=(event:Event)=>{
+     const detail=(event as CustomEvent).detail;
+     if(detail?.id&&detail.repo===H.current()?.project)openingChild=detail.id;
+     if(mode!=='linear')void loadHistory();
+   };
+   window.addEventListener('harness:worktree-changed',worktreeChanged);
+   const reopen=()=>{if(mode!=='linear'){void load(true);void loadHistory();}};
    const listener=(e:Event)=>{if((e.target as Element)?.id==='input')suggestPlan();};
+   let narrow=chat.clientWidth<=810;
+   const size=new ResizeObserver(()=>{
+     if(!chat.clientWidth)return;
+     const next=chat.clientWidth<=810;
+     if(mode==='split'&&next&&!narrow&&!collapsed)layoutMini(true);
+     narrow=next;
+   });
+   size.observe(chat);
    const obs=new MutationObserver(update);
    obs.observe(chat,{attributes:true,attributeFilter:['hidden']});
    const sw=document.getElementById('mode-switch');if(sw)obs.observe(sw,{subtree:true,attributes:true,attributeFilter:['aria-checked']});
@@ -275,7 +471,7 @@
    window.addEventListener('harness:stream-open',reopen);
    window.addEventListener('harness:event',handler);
    chat.addEventListener('input',listener);
-   return ()=>{clearInterval(timer);obs.disconnect();window.removeEventListener('harness:current-conversation',reset);window.removeEventListener('harness:stream-open',reopen);
+   return ()=>{window.removeEventListener('harness:worktree-changed',worktreeChanged);clearInterval(timer);clearTimeout(historyTimer);historyTicket++;inspectTicket++;size.disconnect();obs.disconnect();window.removeEventListener('harness:current-conversation',reset);window.removeEventListener('harness:stream-open',reopen);
      window.removeEventListener('harness:event',handler);chat.removeEventListener('input',listener);};
  });
 </script>
@@ -290,23 +486,26 @@
   </button>
  {/each}
 </div>
-<section class="studio" class:live-mode={!!(showLive&&live)} aria-label="异步任务图" hidden={mode==='linear'||hidden}>
+<section class="studio" class:live-mode={!!(showLive&&(live||rows.length))} aria-label="异步任务图" hidden={mode==='linear'||hidden}>
  {#if mode!=='linear'}
  <header class="graph-top">
-  <div><span class="facet"></span><strong>任务图</strong>{#if board&&!showLive}<small>意图 v{board.intent}　{board.nodes.filter(n=>n.phase==='succeeded').length} / {board.nodes.length}</small>{/if}</div>
+     <div><button class="graph-min" aria-label={collapsed?'还原任务图':'最小化任务图'} title={collapsed?'还原任务图':'最小化任务图'} onclick={()=>layoutMini(!collapsed)}>{collapsed?'▣':'−'}</button><span class="facet"></span><strong data-ui-label="true">任务图</strong>{#if collapsed}<span class="mini-progress">{live?.phase||'已收起'} · {live?.title||board?.goal||''}</span><button onclick={()=>layoutMini(false)}>展开</button>{/if}{#if board&&!showLive}<small>意图 v{board.intent}　{board.nodes.filter(n=>n.phase==='succeeded').length} / {board.nodes.length}</small>{/if}</div>
   <div>
    <button aria-pressed={!manual&&!pinned} onclick={()=>inspectTurn('')}>实时运行图</button>
    <button aria-pressed={manual} onclick={()=>manual=true}>手动编排并行图</button>
    {#if manual&&board&&!editing}<button disabled={!board.history.length} onclick={()=>{clearProof();history=true;version=board!.history.length-1;}}>历史</button>
    <button onclick={prepare}>新建</button>{:else if board}<button onclick={()=>{manual=true;editing=false;}}>返回当前图</button>{/if}
-   <button onclick={()=>load(true)} title="重新读取模型策略和节点状态">刷新</button>
+   <button onclick={()=>{void load(true);refreshLive();void loadHistory();}} title="重新读取模型策略和节点状态">刷新</button>
   </div>
  </header>
  {#if error}<div role="alert" class="graph-error">{error}</div>{/if}
   {#if showLive}
    <div class="graph-history">
-    <select aria-label="回看轮次" data-native="true" value={pinned} onchange={event=>inspectTurn(event.currentTarget.value)}>
-      <option value="">跟随最新轮次</option>
+    <button data-ui-label="true" class="project-scope" aria-pressed={projectMode} onclick={()=>setProject(!projectMode)} title="包含本项目其他会话与已登记的工作树">{projectMode?'整个项目':'本会话'}</button>
+    {#if rows.length>1}<button class="map-toggle" aria-pressed={overview} data-ui-label="true" onclick={toggleOverview}>{overview?'展开当前轮':'全图概览'}</button>{/if}
+    <select aria-label="回看轮次"  data-native="true" value={pinned} onchange={event=>inspectTurn(event.currentTarget.value)}>
+      <option value="">{following?'跟随最新轮次':'最新轮次'}</option>
+      {#if selectedHistory}<option value={pinned}>项目回看 · {selectedHistory.userText.slice(0,40)}</option>{/if}
       {#each choicesByTurn as option (option.id)}<option value={option.id}>{option.title}</option>{/each}
     </select>
     {#if pinned}
@@ -319,8 +518,22 @@
       </details>
     {/if}
    </div>
-   {#if live}
+    {#if currentLinks.length||reveal.size||historyError||projectMode&&historyBusy||rows[rowIndex]?.clipped}
+     <div class="trace-links">
+      {#if historyBusy}<span>正在读取项目记录…</span>{/if}
+      {#if historyError}<span>{historyError}</span>{/if}
+      {#if rows[rowIndex]?.clipped}<span>仅显示部分文件关联</span>{/if}
+      {#if reveal.size}<span>已展开相关调用</span>{/if}
+      {#each currentLinks as link}
+       <button title={link.paths.join('\n')||'上游轮次'} onclick={()=>reviewRow(rows[link.from]!,link.paths)}>
+        ↖ 第 {link.from+1} 轮 · {link.paths.length?'再访 '+link.paths[0]?.split('/').at(-1)+(link.paths.length>1?' 等 '+link.paths.length+' 个文件':''):'接续'}
+       </button>
+      {/each}
+     </div>
+    {/if}
+   {#if live||!pinned&&rows.length}
   <div class="runtime-plane">
+  {#if live}
   <div class="run-tools">
    <div><b>{live.phase}</b><small>{live.model||'当前会话'} · {elapsed(live.start,live.end,clock)}</small></div>
    <div>
@@ -338,16 +551,32 @@
    <button onclick={async()=>{await switchView('linear');H.composer.focus();}}>{pinned?'返回对话':'返回对话干预'}</button>
    </div>
   </div>
+   {/if}
    <div class="zoom-strip">
     <button aria-label="缩小运行图"  disabled={zoom<=.25} onclick={()=>center(picked,zoom-.15)}>−</button>
     <button title="原始大小" onclick={()=>center(picked,1)}>{Math.round(zoom*100)}%</button>
     <button aria-label="放大运行图" disabled={zoom>=2} onclick={()=>center(picked,zoom+.15)}>＋</button>
     <button onclick={()=>fit()}>适应画布</button>
+    <button class="follow-run" aria-pressed={following&&!pinned} onclick={()=>following&&!pinned?(following=false):focusProgress()}>{pinned?'回到最新':following?'跟随中':'跟随进度'}</button>
    </div>
   <div class="live-scroll" bind:this={scroller} use:pan>
    <div class="live-size" style:width={tree.width*zoom+'px'} style:height={tree.height*zoom+'px'}>
     <div class="live-world" style:width={tree.width+'px'} style:height={tree.height+'px'} style:transform={'scale('+zoom+')'}>
      <svg width={tree.width} height={tree.height} aria-hidden="true">
+      {#each tree.lines as wire}
+       <path class="lineage" data-kind={wire.kind} data-from={wire.from} data-to={wire.to} d={wire.path}>
+         {#if wire.hint}<title>{wire.hint}</title>{/if}
+       </path>
+      {/each}
+      {#each tree.cards as card}
+       {#if rows.length>1||card.row.branch}<circle class="turn-port" class:current={card.current} cx={card.lane} cy={card.cy} r={card.current?5:3.5}/>{/if}
+       {#if card.tree&&!card.current}
+        <g transform={'translate('+card.dx+','+card.dy+')'}>
+         {#each card.tree.branches as group}{#each group.points as point}<path d={point.path}/>{/each}{/each}
+        </g>
+       {/if}
+      {/each}
+      <g transform={'translate('+tree.dx+','+tree.dy+')'}>
       {#each tree.branches as g}
        {#each g.points as p}
         <path d={p.path}/>
@@ -356,23 +585,45 @@
         {/if}
        {/each}
       {/each}
+      </g>
      </svg>
-     <div class="live-root" style:left={tree.rootX+'px'} style:top={tree.rootY+'px'} title={live.title}>
-       <small>主任务 · {live.phase}</small>
-       <strong>{live.title||'当前轮次'}</strong>
-       <small>{elapsed(live.start,live.end,clock)}</small>
-     </div>
+     {#each tree.cards as card (card.row.id)}
+       {@const row=card.row}
+       {@const state=row.status==='running'?'执行中':row.status==='undone'?'已撤销':row.status==='done'?'已完成':row.status==='error'?'出错':'未完成'}
+       {@const source=row.branch?(row.state==='merged'?'已合并 · ':'')+row.branch:row.conversationId===cid?'本会话':'项目会话'}
+       <div class="turn-node" data-turn={row.id} style:left={card.x+'px'} style:top={card.y+'px'}>
+        <button class="trace-stop" class:live-root={card.current} class:related={currentLinks.some(l=>l.from===card.index)}
+         aria-current={card.current?'step':undefined} title={[row.title,row.answer,row.branch].filter(Boolean).join('\n')}
+         onclick={()=>card.current?(rows.length>1?toggleOverview():focusProgress()):reviewRow(row)}>
+         <span><i data-status={row.status}></i>{card.index+1} · <span data-user-content="true">{source}</span></span>
+         <strong data-user-content="true">{row.title||'空白消息'}</strong>
+         <small>{card.current?live.phase:state} · {row.count} 次调用{!card.current&&row.answer?' · '+row.answer:''}</small>
+        </button>
+        {#if !card.current&&!overview&&row.count}
+          <button class="expand-turn" aria-label={(card.tree?'收起':'展开')+'第 '+(card.index+1)+' 轮调用'} aria-expanded={!!card.tree}
+            title={card.tree?'收起此轮调用':'同时展开此轮调用'} onclick={()=>togglePreview(row)}>{card.tree?'−':'+'}</button>
+        {/if}
+       </div>
+       {#if card.tree&&!card.current}
+        {#each card.tree.branches as group}{#each group.points as p}
+         <button class="live-box past-box" style:left={card.dx+p.x+'px'} style:top={card.dy+p.y+'px'}
+           title={p.title} data-state={states[p.status]||state} onclick={()=>reviewRow(row,p.item.args?.path?[fileKey(row.project,p.item.args.path)]:[])}>
+           <span><i></i>{p.group?'工具组':group.title}</span><strong data-user-content="true">{p.title}</strong><small>{p.hint}</small>
+         </button>
+        {/each}{/each}
+       {/if}
+     {/each}
      {#each tree.branches as g (g.title)}
       {#each g.points as p (p.id)}
        {@const item=p.item}
        {@const time=elapsed(item.startedAt,item.endedAt||(p.id.startsWith('process/')?undefined:live.end),clock)}
        {@const phase=states[p.status]||(p.id.startsWith('process/')?'运行中':live.phase)}
-       <button class="live-box" data-state={phase} data-owner={p.parent} aria-pressed={picked===p.id}
-        style:top={p.y+'px'} style:left={p.x+'px'} title={p.title}
-        onclick={()=>picked=picked===p.id?'':p.id}>
-        <span><i></i>{g.title}<small>{time||p.hint}</small></span>
+       <button class="live-box" class:revisited={highlighted.has(pointFile(p))} class:fold={p.group} data-state={phase} data-owner={p.parent} aria-expanded={p.group?p.open:undefined} aria-pressed={picked===p.id}
+        style:top={p.y+'px'} style:left={p.x+'px'} title={p.group?p.title+' · '+p.hint:p.title}
+        onclick={()=>clickNode(p)}>
+        <span><i></i>{p.group?'工具组':item.kind==='tool'&&g.title==='子代理'?'工具执行':g.title}<small>{p.group?(p.open?'已展开':'已折叠'):time||p.hint}</small></span>
         <strong>{p.title}</strong>
-        <small>{phase}{time&&p.hint?' · '+p.hint:''}</small>
+        <small>{p.group?p.hint:phase+(time&&p.hint?' · '+p.hint:'')}</small>
        </button>
       {/each}
      {/each}

@@ -1,3 +1,4 @@
+import {weekly} from './weekly.ts';
 import { discoveryGuard, recordDiscovery } from './branch-discovery.ts';
 import { createLocalPanels } from './local-ui/sessions.ts';
 import { isLocalUi } from './local-ui/catalog-entries.ts';
@@ -174,7 +175,7 @@ export function createPlugins(runtime: string, data = dataRoot()) {
     const endpoint = 'endpoint' in p ? p.endpoint(state.config) : p.server;
     return 'url' in endpoint ? new URL(endpoint.url).origin : 'stdio';
   }
-  return { list,change,run,destination,extension,async panel(id:string,action:string,body:Record<string,unknown>) {
+  return { list,change,run,destination,extension,weekly:(body:Record<string,unknown>)=>weekly(dir,body),async panel(id:string,action:string,body:Record<string,unknown>) {
     if (!isLocalUi(id) || !get(id)?.enabled) throw new Error('请先安装并启用本地辅助');
     const owner=body.conversation;
     if (typeof owner!=='string' || owner.length>200) throw new Error('会话无效');

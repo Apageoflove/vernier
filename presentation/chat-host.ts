@@ -22,7 +22,7 @@ export interface Host {
   state:{turns:Turn[];currentId:string;convs:Map<string,Conversation>;settings?:{features?:Features};models?:{id:string}[];pinned?:boolean};
   ui:{openTools:Set<string>};icon(name:string,cls?:string):SVGElement;
   fmt:{span(start?:string,end?:string|null):number;dur(ms:number):string;num(n:number):string;dir(path:string):string;base(path:string):string};
-  panels:{show(name:string):void;showAgent(id:string,turnId?:string):void;showChange(turnId:string|undefined,id:string):void;showTurnReview(id:string,turnId:string):void};
+  panels:{projectPath?(raw:string):string;openArtifact?(raw:string,download?:boolean):void;show(name:string):void;showAgent(id:string,turnId?:string):void;showChange(turnId:string|undefined,id:string):void;showTurnReview(id:string,turnId:string):void};
   assistant?:{active():boolean;readonly info:AssistantInfo|null;refresh():Promise<AssistantInfo|null>;setMode(mode:'coding',opts:{keep:true}):void};
   assistantLogic?:{isAssistant(conv:Conversation):boolean;isMirror(conv:Conversation):boolean;
     memoryUpdates(turn:Turn):MemoryUpdate[];handoffs(turn:Turn):Handoff[]};

@@ -153,7 +153,7 @@ test('market lifecycle, filters, trusted install and mini app sandbox work witho
   assert.equal(find('#chat-view').hidden,true);
   assert.equal(d.activeElement?.id,'plugins-title');
   assert.equal(d.querySelectorAll('.market-shell').length,1);
-  assert.equal(find('.market-meta[role=status]').textContent,'显示 3 个插件，共 3 个');
+  assert.equal(find('.market-meta[role=status]').textContent,'显示 6 个插件，共 6 个');
   const search=find('[aria-label="搜索插件"]'),category=find('[aria-label="插件分类"]');
   enter(search,'calendar');await tick();
   find('.market-card:not([hidden]) summary').click();await tick();await click('打开预览');
@@ -226,4 +226,23 @@ test('discovery refreshes the tool list, keeps error output inert and discards l
   H.plugins.hide();held.resolve(rows);await tick();
   assert.equal(lookup('.market-card'),null);
   assert.equal(H.plugins.isActive(),false);
+});
+
+test('built-in tools are discoverable without external installs and release file results on hide',async t=>{
+  const {H,d,find,enter,tick,replies,calls}=await setup(t);
+  replies.weekly=()=>[];
+  await H.plugins!.show();
+  assert.equal(d.querySelectorAll('[data-utility]').length,3);
+  enter(find('[aria-label="搜索插件"]'),'周计划');await tick();
+  assert.equal(d.querySelectorAll('[data-utility]').length,1);
+  find('[data-utility=weekly]').click();await tick();
+  assert.equal(calls[0].name,'weekly');
+  enter(find('[aria-label="搜索插件"]'),'pomodoro');await tick();
+  find('[data-utility=focus]').click();await tick();
+  assert.equal(find('[role=timer]').textContent,'25:00');
+  enter(find('[aria-label="搜索插件"]'),'disk');await tick();
+  find('[data-utility=disk]').click();await tick();
+  assert.ok(find('input[webkitdirectory]'));
+  H.plugins!.hide();await tick();
+  assert.equal(d.querySelector('input[webkitdirectory]'),null);
 });
