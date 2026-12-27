@@ -1,4 +1,6 @@
-# 提示词评测
+# 稳定版提示词评测
+
+R17 的历史契约、留出样本和变异检查见[预览版离线验证](https://github.com/Apageoflove/vernier/blob/c77651ea4a5858b9961a29a4729e213c1575c980/scripts/eval/README.md)。运行这些命令需要检出对应版本并保留 Git 历史。以下说明针对默认分支。
 
 ## 离线回放
 

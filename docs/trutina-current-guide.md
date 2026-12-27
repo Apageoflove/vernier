@@ -1,4 +1,6 @@
-# 代码导读
+# 默认分支代码导读
+
+Windows R17 包和默认分支的版本不同。使用预览版请查看 [R17 开发指南](https://github.com/Apageoflove/vernier/blob/c77651ea4a5858b9961a29a4729e213c1575c980/docs/trutina-current-guide.md)、[架构与验收手册](architecture.md) 及[发行说明](release-r17.md)。
 
 ## 一条消息从哪里开始
 
