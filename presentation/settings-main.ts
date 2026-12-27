@@ -15,6 +15,7 @@ export function installSettings(H:SettingsHost & Omit<ExtraHost,'settings'>){
       if(bound)return;
       const launch=document.getElementById('btn-settings');
       if(!launch)throw Error('缺少设置入口');
+      document.getElementById('btn-font')?.addEventListener('click',()=>view.open('general','font'));
       launch.addEventListener('click',()=>view.open());bound=true;
     },
     open:(name,focus)=>view.open(name,focus),

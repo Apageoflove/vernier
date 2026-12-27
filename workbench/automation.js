@@ -98,7 +98,7 @@
     self_evaluating: '自评中', idle: '空闲', blocked: '受阻', paused: '暂停', cancelled: '已取消' };
   const search = h('input', { type: 'search', placeholder: '搜索会话、项目或输出', 'aria-label': '搜索会话', oninput: renderMission });
   const mode = h('select', { 'aria-label': '会话模式', onchange: renderMission },
-    ['全部模式', 'Coding', 'Bunny', 'Bot'].map((text, index) => h('option', { value: index ? text : '', text })));
+    ['全部模式', 'Coding', 'Bot'].map((text, index) => h('option', { value: index ? text : '', text })));
   const waitingOnly = h('input', { type: 'checkbox', onchange: renderMission });
   const tally = h('span', { class: 'automation-meta' });
   const filtersBar = h('div', { class: 'mission-filters', hidden: true }, search, mode,
@@ -491,7 +491,7 @@
 
   /** Display only modes identified by the host; ordinary workbench conversations use Coding. */
   function modeName(row) {
-    return ({ bot: 'Bot', assistant: 'Bunny', bunny: 'Bunny', coding: 'Coding' })[String(row.mode).toLowerCase()] || 'Coding';
+    return ({ bot: 'Bot', assistant: 'Bot', bunny: 'Bot', coding: 'Coding' })[String(row.mode).toLowerCase()] || 'Coding';
   }
 
   /** Pausing is an independent user control, and takes precedence over the last emitted stage. */

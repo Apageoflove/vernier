@@ -1,5 +1,6 @@
 /** Model catalog for chat v2: Magpie gateway models plus user-defined providers, registered into pi on demand. */
 import { createHash, randomUUID } from "node:crypto";
+import { magpieSelection, tiers, type BillingTier } from './magpie-auto.ts';
 import { readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -23,6 +24,7 @@ type ServiceKey={gateway:string;id:string;digest:string};
 export type ServiceAttestation=ServiceKey&{served:string;revision:string;issued:number;until:number};
 
 export type CreateModelCatalogOptions = {
+  checkedMagpie?: boolean;
   /** Ignore gateway discovery and its cache in a direct-only installation. */
   directOnly?:boolean;
   /** Independent host lookup only. If configured, revocation also overrides a previously named row. */
@@ -293,6 +295,11 @@ function validateModels(value: unknown): CustomProvider["models"] {
       model[field] = raw[field];
     }
     if (raw.manual === true) model.manual = true;
+    if (raw.autoBilling !== undefined) {
+      if (!tiers.includes(raw.autoBilling as BillingTier) || !directId('custom:provider/'+id))
+        throw new Error('Auto 计费类型或上游模型 ID 无效');
+      model.autoBilling = raw.autoBilling as BillingTier;
+    }
     if (Array.isArray(raw.supportedReasoningLevels)){
       const advertised=metaFromRecord({supported_reasoning_levels:raw.supportedReasoningLevels}).supportedReasoningLevels;
       if(advertised?.length)model.supportedReasoningLevels=advertised;
@@ -409,6 +416,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
   const providersPath = join(chatDir, "providers.json");
   const gateway = stripV1((options.magpieBaseUrl ?? process.env.HARNESS_MAGPIE_URL ?? DEFAULT_GATEWAY).trim().replace(/\/+$/, ""));
   const magpieKey = process.env.MAGPIE_API_KEY || "magpie";
+  const selection=options.checkedMagpie ? magpieSelection(options.runtime,gateway) : undefined;
   const refreshMs = Math.max(1_000, options.refreshMs ?? 60_000);
   const registered = new WeakMap<object, Map<string, string>>();
   const writes = new Map<string, Promise<void>>();
@@ -668,16 +676,7 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
     },
   };
 
-  return {
-    tools,
-    async prepareDirect(ids){
-      if(shutdown.signal.aborted)return;
-      for(const id of ids)if(directId(id))managedProviders.add(id.slice('custom:'.length,id.indexOf('/')));
-      await refreshDiscovered(true,true);
-      if(!shutdown.signal.aborted)update();
-    },
-    relayOrder: order,
-    directKey(id){
+  function directKey(id:string){
       if(shutdown.signal.aborted||!directId(id))return;
       const rows=models.filter(m=>m.id===id);
       const m=rows[0];
@@ -697,7 +696,20 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
       let generation=generations.get(owner);
       if(!generation){generation=randomUUID();generations.set(owner,generation);}
       return {id,api:m.api,endpoint:endpointDigest(url),local,generation:generation+':'+proxyGeneration};
+  }
+
+  const registeredKeys = new WeakMap<object,Map<string,string>>();
+  return {
+    tools,
+    async prepareDirect(ids){
+      if(shutdown.signal.aborted)return;
+      for(const id of ids)if(directId(id))managedProviders.add(id.slice('custom:'.length,id.indexOf('/')));
+      await refreshDiscovered(true,true);
+      if(!shutdown.signal.aborted)update();
     },
+    relayOrder: order,
+    directKey,
+    registeredGeneration:(runtime,id)=>registeredKeys.get(runtime)?.get(id),
     relayTarget(id) {
       const age = lastSuccessAt ? Date.now() - Date.parse(lastSuccessAt) : Infinity;
       if (shutdown.signal.aborted || lastError || age < 0 || age > 90_000) return;
@@ -717,13 +729,18 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
         return {...copy,served:proof.served,revision:proof.revision};
       }catch{return;}
     },
+    ...(selection ? {
+      autoPool:()=>selection.pool(!shutdown.signal.aborted && !lastError && lastSuccessAt &&
+        Date.now()-Date.parse(lastSuccessAt)<2*refreshMs ? models : [], {models,providers,directKey}),
+      holdAuto:selection.hold,
+    } : {}),
     list: () => models,
     get: (id) => models.find((model) => model.id === id) ?? null,
     refresh: () => refreshOnce(true),
     lastError: () => lastError,
     magpieStatus: () => ({ ...(directOnly?{directOnly}:{}), gateway, lastAttemptAt, lastSuccessAt, lastError }),
     async waitForInitialModel(id) {
-      if (initial && (id ? !models.some(model => model.id === id) : !models.length)) await initial;
+      if (initial && (selection || (id ? !models.some(model => model.id === id) : !models.length))) await initial;
     },
 
     pick(...preferred) {
@@ -745,12 +762,18 @@ export function createModelCatalog(options: CreateModelCatalogOptions): ChatMode
       }
       const piRuntime = runtime as ModelRuntime;
       const { providerKey, modelId, config } = registration(id);
+      const key=selection && directKey(id);
       const done = registered.get(piRuntime) ?? new Map<string, string>();
       registered.set(piRuntime, done);
       const configSignature = JSON.stringify(config);
       if (done.get(providerKey) !== configSignature) {
         await piRuntime.registerProvider(providerKey, config);
         done.set(providerKey, configSignature);
+      }
+      if(key){
+        const byId=registeredKeys.get(piRuntime) ?? new Map<string,string>();
+        byId.set(id,key.generation);
+        registeredKeys.set(piRuntime,byId);
       }
       const model = piRuntime.getModel(providerKey, modelId);
       if (!model) throw new Error(`模型注册失败：${id}`);

@@ -1,4 +1,4 @@
-import { backoffMs, classifyModelError, errorKindLabel, isWaitable, retryAfterMs, type ModelErrorKind } from './errors.ts';
+import { backoffMs, classifyModelError, errorKindLabel, isWaitable, missingUpstream, retryAfterMs, type ModelErrorKind } from './errors.ts';
 import type { ImageInput } from './engine-input.ts';
 import type { Live, Run } from './engine.ts';
 import type { ChatSettings, ModelCatalog } from './types.ts';
@@ -45,8 +45,15 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
         health?.cause==='quota'?'quota':classified;
       failures++;
       const fallbackId = run.automatic ? run.automatic.alternate?.id : engineSettings.fallbackModelId;
-      const fallbackDue = kind === 'quota' || (failures >= engineSettings.fallbackAfter && (isWaitable(kind) || kind === 'network'));
       const catalog = options.catalog;
+      const checked = !!(run.automatic && catalog?.autoPool && !health && !run.routeBinding);
+      const unavailable = checked && kind==='invalid_request' && missingUpstream(error);
+      if (checked && (unavailable || kind==='quota' || kind==='auth')) {
+        catalog?.holdAuto?.(live.model.id);
+        run.sink.upsert({kind:'notice',id:'notice:auto-held',text:
+          'Auto · '+(unavailable?'上游没有可用服务商':errorKindLabel[kind])+'，该线路暂停 15 分钟'});
+      }
+      const fallbackDue = unavailable || kind === 'quota' || (failures >= engineSettings.fallbackAfter && (isWaitable(kind) || kind === 'network'));
       const order = catalog?.relayOrder;
       if (fallbackDue && order?.length && order.includes(live.model.id)) {
         // Never use a stale single-model preference to bypass the operator's ordered policy.
@@ -77,7 +84,8 @@ export function createRetry(options: { settings: () => ChatSettings; retryBaseMs
       if (!health && !switched && fallbackId && fallbackId !== live.model.id && fallbackDue && await switchToFallback(run, live, fallbackId, kind)) {
         switched = true;
         failures = 0;
-        await resumeAfterError(run, live, kind, error);
+        // Never pass a raw gateway error, provider id or request id to another provider.
+        await resumeAfterError(run, live, kind, checked ? '上游线路暂不可用' : error);
         continue;
       }
       if (!isWaitable(kind)) return;

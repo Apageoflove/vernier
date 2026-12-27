@@ -59,7 +59,7 @@
 {:else}{!reply.status?.channels?'渠道实时状态未知，请重新打开本页核对。':reply.status.enabled?'没有启用的渠道':'机器人未启用'}{/each}
 </div><p class="field-hint">{reply.settings.enabled?'机器人已启用':'机器人已关闭'} · {reply.settings.access==='edit'?'私聊可修改':'私聊只读'} · 群聊只读
 {#each reply.settings.channels??[] as c} · {c.kind==='feishu'?'飞书':c.kind==='telegram'?'Telegram ':c.kind}{c.enabled?'已启用，'+(c.allowUsers?.length?'名单 '+c.allowUsers.length+' 项':'名单为空，不接收消息'):'已关闭'}{/each}</p>
-<p class="field-hint">发送者需要通过配对和渠道名单检查。消息会发回外部聊天。Bunny 空间按项目与成员隔离，按只读权限处理。在已配对的私聊中用 /bunny 查看只读派发命令。</p></section>
+<p class="field-hint">发送者需要通过配对和渠道名单检查。消息会发回外部聊天。Bot 空间按项目与成员隔离，按只读权限处理。只允许在已配对的私聊中查看派发记录。</p></section>
 <section class="set-card" data-anchor="assistant"><h3>助手模式</h3>
 {#if problem}<p role="alert">{problem}<button class="btn" onclick={()=>update()}>重新读取</button></p>{/if}
 {#if assistant}

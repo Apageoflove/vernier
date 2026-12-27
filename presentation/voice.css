@@ -14,7 +14,7 @@
 #composer-wrap #composer .voice-covered{opacity:0!important}
 #composer-wrap #composer .voice-mirror{position:absolute;z-index:1;pointer-events:none;overflow:hidden;color:var(--text-1);background:transparent}
 #composer-wrap #composer .voice-partial{color:var(--text-3)}
-#composer-wrap #composer .voice-note{color:var(--text-3);font-size:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:24px;margin-bottom:6px;font-variant-numeric:tabular-nums}
+#composer-wrap #composer .voice-note{color:var(--text-3);font-size:var(--fs-sm);display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:24px;margin-bottom:6px;font-variant-numeric:tabular-nums}
 #composer-wrap #composer .voice-note button{background:none;color:var(--text-1);padding:3px 6px;border:none}
 #composer-wrap #composer .voice-signal{display:flex;gap:2px;height:14px;align-items:center}
 #composer-wrap #composer .voice-signal i{width:2px;border-radius:1px;background:var(--text-2)}
@@ -24,13 +24,13 @@
 .voice-stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-block:18px}
 #voice-pop .voice-stat{grid-template-columns:repeat(3,1fr);gap:6px}
 .voice-stat div{display:grid;gap:4px}
-.voice-stat b{font-size:15px;font-weight:550;color:var(--text-1)}
-.voice-usage small,.voice-stat span,.voice-usage code{font-size:11px;color:var(--text-3)}
+.voice-stat b{font-size:var(--fs-md);font-weight:550;color:var(--text-1)}
+.voice-usage small,.voice-stat span,.voice-usage code{font-size:var(--fs-xs);color:var(--text-3)}
 .voice-usage progress{appearance:none;accent-color:var(--text-2);width:100%;height:6px;margin:8px 0;border:0}
 .voice-usage progress::-webkit-progress-bar{background:var(--fill-2);border-radius:4px}
 .voice-usage progress::-webkit-progress-value{background:var(--text-2);border-radius:4px}
 #voice-pop .btn{margin-top:14px;width:100%}
-#composer-wrap #composer .voice-bar [data-action=mention],#composer-wrap #composer .voice-bar [data-action=slash]{font:550 17px/1 system-ui}
+#composer-wrap #composer .voice-bar [data-action=mention],#composer-wrap #composer .voice-bar [data-action=slash]{font:550 calc(var(--ui-font-size) + 3px)/1 system-ui}
 #composer-wrap #composer .voice-bar #voice-usage svg,#composer-wrap #composer .voice-bar #voice-mic svg{height:17px;width:17px}
 #composer-wrap #composer .voice-bar #composer-tools button[data-action]:not([hidden]){display:flex;gap:8px;align-items:center}
 #composer-wrap #composer .voice-bar #composer-tools .chip[hidden]{display:none}
@@ -43,15 +43,15 @@ html dialog.settings{--rail-tone:#e6e9ee;--canvas-tone:#f1f3f6;--group-tone:#faf
 html[data-theme=dark] dialog.settings{--rail-tone:#09090b;--canvas-tone:#101013;--group-tone:#17171b;color-scheme:dark}
 html body dialog.settings .set-side{background:var(--rail-tone);border-right:1px solid var(--hair);padding:22px 14px}
 html body dialog.settings :is(.set-main,.set-content,.set-top){background:var(--canvas-tone)}
-html body dialog.settings .set-title{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.voice-brand{font:550 10px/1 system-ui;letter-spacing:.17em;display:inline-flex;align-items:center;gap:6px}
+html body dialog.settings .set-title{white-space:nowrap;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.voice-brand{font:550 10px/1 system-ui;letter-spacing:.17em;display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
 .voice-brand img{height:16px;width:16px}
 [data-theme=dark] .voice-brand img{filter:brightness(0) invert(1)}
 html body dialog.settings .set-nav-item{min-height:34px;border-radius:8px;padding:7px 12px}
 html body dialog.settings .set-nav-item.active{background:var(--group-tone);color:var(--text-1);box-shadow:0 1px 2px #0001}
 html body dialog.settings .set-content .set-card{padding:18px 20px;margin:0 0 18px;background:var(--group-tone);border:1px solid var(--hair);border-radius:14px;box-shadow:0 2px 5px #00000004;min-width:0}
 html body dialog.settings .set-content .set-card .set-card{padding:12px 0;margin:0;border:0;box-shadow:none}
-html body dialog.settings .set-content .set-card>h3{margin:0 0 14px;font-size:14px;font-weight:600}
+html body dialog.settings .set-content .set-card>h3{margin:0 0 14px;font-size:var(--fs-base);font-weight:600}
 html body dialog.settings .set-content .set-row{min-height:42px;padding-block:9px;gap:16px;align-items:center}
 html body dialog.settings :is(input:not([type=checkbox],[type=radio],[type=file]),select,.btn,.icon-btn,.select-trigger){box-sizing:border-box;height:34px;min-height:34px;font-variant-numeric:tabular-nums}
 html body dialog.settings :is(input.input,select.input,textarea.input,.select-trigger){border-radius:8px;border:1px solid var(--hair);background:var(--canvas-tone);color:var(--text-1)}
@@ -61,7 +61,7 @@ html body dialog.settings .set-content .set-row input.switch[type=checkbox][role
 html body dialog.settings .set-content .set-row input.switch[type=checkbox][role=switch]::before{width:14px;height:14px;top:3px;left:3px}
 html body dialog.settings .switch:focus-visible{outline:2px solid var(--text-2)}
 .voice-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:14px;margin-block:18px}
-.voice-fields label,.voice-settings .field,.voice-record{display:grid;gap:7px;min-width:0;color:var(--text-2);font-size:13px}
+.voice-fields label,.voice-settings .field,.voice-record{display:grid;gap:7px;min-width:0;color:var(--text-2);font-size:var(--fs-caption)}
 .voice-settings .field{margin-block:14px}
 .voice-fields .input,.voice-settings .input{width:100%;min-width:0}
 .voice-settings .set-row{display:flex;justify-content:space-between}
@@ -92,3 +92,62 @@ html body dialog.settings .switch:focus-visible{outline:2px solid var(--text-2)}
 /* The assistant has a read-only access panel, never a second coding permission menu. */
 #composer-wrap #composer .voice-bar #chip-permission[hidden]{display:none}
 [data-presentation] #chat .assistant-empty .home-actions{justify-content:flex-end;max-width:800px;justify-self:center;gap:8px;flex-wrap:wrap}
+
+/* Reserve the settings title before showing the optional wordmark. */
+dialog.settings .set-side{container-name:settings-nav;container-type:inline-size}
+@container settings-nav (width < 14em) { html:lang(en) .set-title .voice-brand{display:none} }
+@container settings-nav (width < 9em) { .set-title .voice-brand{display:none} }
+
+/* Keep the search and feedback in view while each column scrolls independently. */
+html:is([data-theme],:root) body dialog.settings{--selection:#465ab2;--tint:#e1e8ff;--rail-tone:#f0f2f7;--canvas-tone:#fff;--group-tone:#f8f9fc;border-radius:18px;box-shadow:0 24px 95px #0004}
+html[data-theme=dark] body dialog.settings{--selection:#bec9ff;--tint:#303959;--rail-tone:#181c28;--canvas-tone:#1d2230;--group-tone:#242a39;--hair:#ffffff16;--text-1:#edf0fa;--text-2:#b8c0d4;--text-3:#9da7c0}
+html:is([data-theme],:root) body dialog.settings .set-side{width:clamp(200px,21vw,246px);padding:21px 14px 10px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+html:is([data-theme],:root) body dialog.settings .set-search{margin:4px 0 12px;width:100%;flex:none}
+html:is([data-theme],:root) body dialog.settings .set-nav{flex:1;min-height:0;overflow:auto;padding-right:3px;gap:2px}
+html:is([data-theme],:root) body dialog.settings .set-group{padding:14px 11px 5px;font-size:var(--fs-xs);font-weight:550;letter-spacing:.045em;color:var(--text-3)}
+html:is([data-theme],:root) body dialog.settings .set-group:first-child{padding-top:4px}
+html:is([data-theme],:root) body dialog.settings .set-nav-item{display:flex;gap:10px;align-items:center;padding:7px 11px;flex:none;height:auto;line-height:1.4;overflow-wrap:anywhere}
+html:is([data-theme],:root) body dialog.settings .set-nav-item svg{flex:none}
+html:is([data-theme],:root) body dialog.settings .set-nav-item.active{color:var(--selection);background:var(--tint);box-shadow:none}
+html:is([data-theme],:root) body dialog.settings .set-context{color:var(--text-3);font-size:var(--fs-sm);padding-right:14px}
+html:is([data-theme],:root) body dialog.settings .set-top{height:50px;border-bottom:1px solid var(--hair)}
+html:is([data-theme],:root) body dialog.settings .set-content{padding:22px clamp(16px,3vw,38px) 40px}
+html:is([data-theme],:root) body dialog.settings .set-content>div{max-width:860px;margin:auto}
+html:is([data-theme],:root) body dialog.settings .set-head{margin-bottom:18px}
+html:is([data-theme],:root) body dialog.settings .set-head h2{font-weight:620;letter-spacing:.01em;font-size:1.45em}
+html:is([data-theme],:root) body dialog.settings .set-content .set-card{border-radius:12px;box-shadow:none}
+html:is([data-theme],:root) body dialog.settings .appearance{container-type:inline-size}
+html:is([data-theme],:root) body dialog.settings .appearance>.field{display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch;align-items:center;gap:10px;margin:0;padding:15px 0;border-top:1px solid var(--hair)}
+html:is([data-theme],:root) body dialog.settings .appearance>.field:last-child{padding-bottom:0}
+html:is([data-theme],:root) body dialog.settings .appearance>.field>.field-label{margin:0;font-weight:540;color:var(--text-1)}
+html:is([data-theme],:root) body dialog.settings .appearance>.field>.field-hint{margin:0;font-size:var(--fs-sm)}
+html:is([data-theme],:root) body dialog.settings .appearance .theme-options .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;padding:0;background:none;border:none;box-shadow:none}
+html:is([data-theme],:root) body dialog.settings .appearance .theme-options .seg button{display:grid;gap:7px;justify-items:center;border:1px solid var(--hair);border-radius:10px;height:auto;padding:6px;line-height:1.45;white-space:normal;overflow-wrap:anywhere;color:var(--text-2);background:var(--canvas-tone)}
+html:is([data-theme],:root) body dialog.settings .appearance .theme-options .seg button.on{color:var(--selection);border-color:var(--selection);background:var(--tint)}
+.theme-swatch{width:100%;display:block;height:52px;border-radius:5px;position:relative;background:linear-gradient(90deg,#dce1ef 25%,#f8faff 25%);box-shadow:inset 0 0 0 1px #51608030}
+.theme-swatch[data-theme-choice=dark]{background:linear-gradient(90deg,#141928 25%,#30374a 25%)}
+.theme-swatch[data-theme-choice=system]{background:linear-gradient(112deg,transparent 50%,#30374a 50%),linear-gradient(90deg,#dce1ef 25%,#f8faff 25%)}
+.theme-swatch:before,.theme-swatch:after{content:"";position:absolute;left:33%;height:4px;top:29%;width:32%;border-radius:4px;background:#818ee6}
+.theme-swatch:after{top:50%;width:53%;background:#909db994;box-shadow:0 8px #909db994}
+html:is([data-theme],:root) body dialog.settings .appearance .type-presets button[aria-pressed=true]{color:var(--selection);background:var(--tint);border-color:var(--selection)}
+@container (min-width:500px){
+  html:is([data-theme],:root) body dialog.settings .appearance>.field:not(.type-control){grid-template-columns:minmax(110px,1fr) minmax(0,2.75fr)}
+  html:is([data-theme],:root) body dialog.settings .appearance .field-hint{grid-column:2}
+  html:is([data-theme],:root) body dialog.settings .appearance>.field>:is(.seg,.btn,select):not(.theme-options .seg){justify-self:end}
+}
+@media(max-width:740px){
+  html:is([data-theme],:root) body dialog.settings[open]{flex-direction:column;height:96dvh}
+  html:is([data-theme],:root) body dialog.settings .set-side{width:100%;padding:12px 12px 4px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center;border:0}
+  html:is([data-theme],:root) body dialog.settings .set-title,html:is([data-theme],:root) body dialog.settings .set-search{margin:0}
+  html:is([data-theme],:root) body dialog.settings .set-nav{grid-column:1/-1;flex-flow:row nowrap;padding-bottom:4px}
+  html:is([data-theme],:root) body dialog.settings .set-group,html:is([data-theme],:root) body dialog.settings .set-context{display:none}
+  html:is([data-theme],:root) body dialog.settings .set-main{min-height:0}
+  html:is([data-theme],:root) body dialog.settings .set-top{height:36px;padding-left:12px}
+  html:is([data-theme],:root) body dialog.settings .set-content{padding:12px}
+}
+
+html[data-presentation] dialog.settings .appearance .theme-options button[data-palette]::before{content:none}
+html[data-presentation] dialog.settings .appearance>.field:nth-child(2){border-top:none;padding-top:0}
+html[data-presentation] body dialog.settings .appearance input.range{accent-color:var(--selection)}
+html[data-presentation] body dialog.settings .set-content :is(.field-hint,.set-desc,.type-sample){color:var(--text-2)}
+html[data-presentation] body dialog.settings .set-nav-item{font-size:var(--fs-sm)}

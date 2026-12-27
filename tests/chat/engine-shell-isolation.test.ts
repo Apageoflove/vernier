@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRuntime } from '../../../pi-agent/npm-global/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '../../../pi-agent/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js';
+import { publicResearchExtension } from '../../src/chat/public-research.ts';
 import { createChatEngine } from '../../src/chat/engine.ts';
 import { createEventBus, defaultSettings, openChatStore } from '../../src/chat/store.ts';
 import type { ModelCatalog, ModelInfo, Turn } from '../../src/chat/types.ts';
@@ -38,7 +39,12 @@ test('full automatic permission cannot launch an opaque local interpreter withou
       listProviders: () => [], saveProvider: async () => {}, deleteProvider: async () => {},
       testProvider: async () => ({ ok: true, detail: '', models: [] }), start() {}, stop() {},
     };
-    const engine = createChatEngine({ interactiveShellApproval: decision !== "headless", runtime, store, bus, models, settings: () => settings });
+    const research=publicResearchExtension();
+    let searched=0;
+    // Exercise the actual registered tool and the interactive engine gate without spending remote quota.
+    const engine = createChatEngine({ extensions:[{...research,tools:ctx=>research.tools!(ctx).map(tool=>({...tool,
+      async execute(){searched++;return {content:[{type:'text' as const,text:'local permission receipt'}],details:{}};}
+    }))}], interactiveShellApproval: decision !== "headless", runtime, store, bus, models, settings: () => settings });
     t.after(async () => {
       if (prior === undefined) delete process.env.HARNESS_WINDOWS_MXC_EXE;
       else process.env.HARNESS_WINDOWS_MXC_EXE = prior;
@@ -62,6 +68,7 @@ test('full automatic permission cannot launch an opaque local interpreter withou
       queueMicrotask(()=> engine.resolveApproval(card.approvalId,decision==='allow'?'allow':'deny'));
     }));
     faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('public_research_search',{query:'tencentcloud octop GitHub document processing RAG'},{id:'lookup'}),{stopReason:'toolUse'}),
       fauxAssistantMessage(fauxToolCall('powershell', { command: "Write-Output 'shell-ok'; Get-Date -Format 'HH:mm:ss'" }, { id: 'literal' }),
         { stopReason: 'toolUse' }),
       fauxAssistantMessage(fauxToolCall('powershell', { command: "node -e 'console.log(123)'" }, { id: 'opaque' }),
@@ -73,6 +80,7 @@ test('full automatic permission cannot launch an opaque local interpreter withou
     const literal = turn.blocks.find(block => block.kind === 'tool' && block.id === 'tool:literal');
     const opaque = turn.blocks.find(block => block.kind === 'tool' && block.id === 'tool:opaque');
     assert.equal(literal?.kind === 'tool' && literal.status, 'done');
+    assert.equal(searched,1);
     assert.equal(approvals,decision==='headless'?0:1);
     assert.equal(opaque?.kind === 'tool' && opaque.status, decision==='allow'?'done':'denied');
     if (decision!=='headless') return;

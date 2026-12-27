@@ -2,6 +2,40 @@
 (() => {
   'use strict';
   const H = window.H, h = H.h;
+  // Build an in-memory adjacency list only from files explicitly picked together.
+  H.noteLinks = files => {
+    const nodes=files.map(({name,text})=>({name,text,incoming:new Set(),outgoing:new Set(),unresolved:new Set()}));
+    const key=name=>name.normalize('NFC').replace(/\.md$/i,'').toLowerCase();
+    const index=new Map();
+    for(const node of nodes){
+      const k=key(node.name);
+      index.set(k,index.has(k)?null:node);
+    }
+    let count=0;
+    for(const node of nodes){
+      let fence='';
+      for(const line of node.text.split(/\r?\n/)){
+        const marker=/^\s*([\x60~]{3,})/.exec(line)?.[1];
+        if(fence){if(marker?.startsWith(fence))fence='';continue;}
+        if(marker){fence=marker;continue;}
+        const visible=line.replace(/\x60+[^\x60]*\x60+/g,'');
+        for(const m of visible.matchAll(/(?<!\\)\[\[([^\]\n]{1,500})\]\]|(?<!\\)\[[^\]\n]{0,500}\]\(([^)\n]{1,500})\)/g)){
+          const raw=(m[1]||m[2]).split(/[|#]/)[0].trim();
+          if(!raw||/^(?:[a-z]+:|\/\/)/i.test(raw)||(!m[1]&&!/\.md$/i.test(raw)))continue;
+          if(++count>12000)throw Error('limit');
+          let name=raw;
+          try{name=decodeURIComponent(raw);}catch{}
+          const k=key(name.split('/').at(-1));
+          // The browser supplies basenames only. Never resolve an ambiguous name by selection order.
+          const other=index.get(k);
+          if(!other)node.unresolved.add(raw);
+          else if(other!==node){node.outgoing.add(other);other.incoming.add(node);}
+        }
+      }
+    }
+    return nodes;
+  };
+  if(!window.document)return;
   const view = document.getElementById('knowledge-view'), entry = document.getElementById('btn-knowledge');
   const chat = document.getElementById('chat-view');
   if (!view || !entry) return;
@@ -240,6 +274,45 @@
     try { await H.api.knowledge('index', context()); if (page === generation) await load(); }
     catch (e) { if (page === generation) report(e.message); }
   }
+  const bilingual=(zh,en)=>document.documentElement.lang==='en'?en:zh;
+  const notes=h('input',{type:'file',accept:'.md',multiple:true,hidden:true,id:'obsidian-notes'});
+  const linkButton=button('Obsidian 笔记关联',()=>notes.click());
+  linkButton.setAttribute('data-ui-label','');
+  notes.addEventListener('change',async()=>{
+    const selected=Array.from(notes.files||[]),page=generation,version=++operation;
+    notes.value='';
+    if(!selected.length)return;
+    const active=()=>page===generation&&version===operation&&!view.hidden;
+    try{
+      if(selected.length>200||selected.some(f=>!/\.md$/i.test(f.name)||f.size>1048576)||selected.reduce((n,f)=>n+f.size,0)>8388608)throw Error('limit');
+      const files=[];
+      for(const f of selected){
+        if(!active())return;
+        files.push({name:f.name,text:new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer())});
+      }
+      if(!active())return;
+      const nodes=H.noteLinks(files);
+      const pick=h('select',{class:'input','data-native':'','aria-label':bilingual('所选笔记','Selected notes')},
+        nodes.map((n,i)=>h('option',{value:String(i),text:(i+1)+' · '+n.name})));
+      const links=h('div',{class:'note-links'});
+      const go=node=>{
+        pick.value=String(nodes.indexOf(node));
+        const group=(label,items)=>h('div',{class:'market-actions'},h('strong',{text:label+' ('+items.size+')'}),
+          ...[...items].map(item=>button(item.name,()=>go(item))));
+        links.replaceChildren(group(bilingual('链接到','Links to'),node.outgoing),group(bilingual('反向链接','Backlinks'),node.incoming),
+          h('p',{class:'market-meta',text:bilingual('未选择或重名','Not selected or ambiguous')+' ('+node.unresolved.size+') '+
+            [...node.unresolved].slice(0,15).join(' · ')}),
+          h('pre',{class:'detail-pre',text:node.text.slice(0,1600)}),
+          button(bilingual('预览导入此笔记','Review import'),()=>editor(undefined,node.text,node.name)));
+      };
+      pick.addEventListener('change',()=>go(nodes[Number(pick.value)]));
+      go(nodes[0]);
+      error.hidden=true;
+      detail.replaceChildren(h('h2',{text:bilingual('笔记关联','Note links')}),
+        h('p',{class:'market-meta',text:bilingual('只在本机分析所选 Markdown 文件。按文件名匹配，同名不自动关联。保存前不会写入知识库。','Only the selected Markdown files are read locally. Duplicate filenames are left unresolved. Nothing is imported until you save.')}),pick,links);
+      detail.scrollIntoView({block:'nearest'});pick.focus();
+    }catch(e){if(active())report(e.message==='limit'?bilingual('请选择最多 200 篇 Markdown，单篇 1 MiB，总计 8 MiB、链接最多 12000 条。','Select up to 200 Markdown files, 1 MiB each and 8 MiB total, with at most 12,000 links.'):bilingual('无法读取所选 UTF-8 笔记。','Could not read the selected notes as UTF-8.'));}
+  });
   function mention() {
     H.automation.showChat();
     const draft = document.getElementById('input').value;
@@ -247,7 +320,7 @@
   }
   view.append(h('div', { class: 'market-shell' }, h('header', { class: 'market-header' }, title, button('返回对话', () => H.automation.showChat())),
     h('section', { class: 'vault-files', 'aria-label': '文档与检索' },
-    h('div', { class: 'market-actions' }, button('新建 Markdown', () => editor()), h('div',{class:'field'},h('span',{class:'field-label',text:'导入 Markdown'}),file), button('更新语义索引', index), button('在对话中引用知识库', mention)),
+    h('div', { class: 'market-actions' }, button('新建 Markdown', () => editor()), h('div',{class:'field'},h('span',{class:'field-label',text:'导入 Markdown'}),file), linkButton, notes, button('更新语义索引', index), button('在对话中引用知识库', mention)),
     h('form', { class: 'market-actions', onsubmit: search }, query, h('button', { type: 'submit', class: 'btn', text: '检索' })), status, error, list, detail),
     h('section', {class: 'vault-scope', 'aria-label':'项目上下文与沉淀'}, field('项目上下文', projectPicker), capture), storage));
   projectPicker.addEventListener('change', () => { generation++; detail.replaceChildren(); void captures(); void load(); });

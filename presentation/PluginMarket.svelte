@@ -1,6 +1,8 @@
 <!-- Search, review, and operate the host catalog. All writes share one lock and one view generation. -->
 <script lang="ts">
   import {tick} from 'svelte';
+  import LocalUtilities from './LocalUtilities.svelte';
+  import {utilityList} from './local-tools.ts';
   import PluginCard from './PluginCard.svelte';
   import {categories,failure,matches,miniAppGroup,safety,type Inspection,type MiniApp,type Plugin,type PluginHost,type Run} from './plugin-catalog.ts';
 
@@ -16,7 +18,10 @@
   const busy=$derived(loading||pending);
   const visibleApps=$derived(apps.filter(p=>matches(p,query,category,installedOnly)));
   const visiblePlugins=$derived(plugins.filter(p=>matches(p,query,category,installedOnly)));
-  const count=$derived(visibleApps.length+visiblePlugins.length);
+  let shown=$state(false);
+  const tools=$derived(utilityList.filter(tool=>matches({id:tool.id,title:tool.name,detail:tool.zh,description:tool.help,
+    source:'VERNIER',exampleQueries:[tool.en,tool.keywords,'本地工具'],installed:true,preview:''} as MiniApp,query,category,installedOnly)));
+  const count=$derived(visibleApps.length+visiblePlugins.length+tools.length);
 
   /** Clear filtered previews permanently, even if the same search is restored later. */
   function filter(){
@@ -38,7 +43,8 @@
   };
   /** A catalog replacement clears sensitive editors. Restore focus only if it was displaced. */
   function replace(items:Plugin[],id:string,message:string){
-    plugins=items;openId=id;revision++;previews={};report(message);
+    // Retain access to existing configurations, omit the vendor-specific suggestion.
+    plugins=items.filter(p=>p.id!=='minimax'||p.installed);openId=id;revision++;previews={};report(message);
     const stamp=generation;
     void tick().then(()=>{
       if(!active(stamp)||view.contains(document.activeElement))return;
@@ -84,7 +90,7 @@
   /** Drop all previews and unsubmitted secrets on navigation away from the marketplace. */
   export function hide(){
     if(view.hidden)return;
-    view.hidden=true;generation++;entry.removeAttribute('aria-current');
+    shown=false;view.hidden=true;generation++;entry.removeAttribute('aria-current');
     changePath('');importing=false;previews={};plugins=[];apps=[];openId='';revision++;
   }
   /** Coordinate with sibling workbench surfaces without registering another global router. */
@@ -93,7 +99,7 @@
     const chat=document.getElementById('chat-view');
     if(chat)chat.hidden=true;
     document.getElementById('chat-tab')?.setAttribute('aria-selected','false');
-    view.hidden=false;entry.setAttribute('aria-current','page');view.scrollTop=0;
+    shown=true;view.hidden=false;entry.setAttribute('aria-current','page');view.scrollTop=0;
     const stamp=++generation;
     pending=false;loading=true;unavailable=false;report('');title.focus({preventScroll:true});
     try{await reload(()=>active(stamp));}
@@ -106,7 +112,7 @@
 
 <div class="market-shell">
   <header class="market-header">
-    <div><h1 id="plugins-title" bind:this={title} tabindex="-1">插件市场</h1><p>发现 MiniApps，管理对话可用的 MCP 工具。</p></div>
+    <div><h1 id="plugins-title" bind:this={title} tabindex="-1">插件市场</h1><p>打开本地工具，或为对话连接外部服务。</p></div>
     <div class="market-actions">
       <button type="button" class="btn" disabled={busy} onclick={()=>run(reload)}>刷新</button>
       <button type="button" class="btn" onclick={back}>返回对话</button>
@@ -146,7 +152,8 @@
     </label>
   </div>
   <p class="market-notice" class:field-error={error} role="status" hidden={!notice}>{notice}</p>
-  <p class="market-meta" role="status">{loading?'正在读取插件…':unavailable?'':count?'显示 '+count+' 个插件，共 '+(apps.length+plugins.length)+' 个':'没有符合条件的插件'}</p>
+  <p class="market-meta" role="status">{loading?'正在读取插件…':unavailable?'':count?'显示 '+count+' 个插件，共 '+(apps.length+plugins.length+utilityList.length)+' 个':'没有符合条件的插件'}</p>
+  <LocalUtilities {H} items={tools} open={shown}/>
   <div class="market-results">
     {#key revision}
       {#each apps as app (app.id)}

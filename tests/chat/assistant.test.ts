@@ -23,6 +23,16 @@ import { tmpRoot } from '../helpers/platform.ts';
 const root = join(tmpRoot, `harness-assistant-${process.pid}`);
 mkdirSync(root, { recursive: true });
 after(() => rmSync(root, { recursive: true, force: true }));
+test('Local Bot model patches preserve channel, access and Coding defaults',()=>{
+ const base=defaultSettings();
+ const chosen=patchAssistantSettings(base.assistant,{mainModelId:'provider/selected'});
+ assert.equal(chosen.mainModelId,'provider/selected');
+ assert.equal(chosen.codingAccess,base.assistant!.codingAccess);
+ assert.equal(patchAssistantSettings(chosen,{mainModelId:'\n'}).mainModelId,chosen.mainModelId);
+ assert.equal(patchAssistantSettings(chosen,{mainModelId:null}).mainModelId,null);
+ assert.equal(applySettingsPatch(base,{assistant:chosen}).defaultModelId,base.defaultModelId);
+ assert.equal(applySettingsPatch(base,{assistant:chosen}).assistant!.mainModelId,chosen.mainModelId);
+});
 let counter = 0;
 const SECRET = 'sk-' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
 

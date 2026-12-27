@@ -24,6 +24,7 @@
 <script src="/vendor/highlight.min.js" defer></script>
 <script src="/api.js" defer></script>
 <script src="/ui.js" defer></script>
+<script src="/locale.js" defer></script>
 <script src="/fault-replay.js" defer></script>
 <script src="/motion.js" defer></script>
 <script src="/select.js" defer></script>
@@ -74,27 +75,27 @@
     </div>
     <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="模式">
       <button type="button" role="radio" data-mode="coding" aria-checked="true" title="编程模式 (Ctrl+1)"><span data-icon="terminal"></span>Coding</button>
-      <button type="button" role="radio" data-mode="assistant" aria-checked="false" tabindex="-1" title="Bunny 助手模式 (Ctrl+2)"><span data-icon="bot"></span>Bot</button>
+      <button type="button" role="radio" data-mode="assistant" aria-checked="false" tabindex="-1" title="打开 Bot 侧栏 (Ctrl+2)"><span data-icon="bot"></span>Bot</button>
     </div>
-    <button type="button" class="new-chat" id="btn-new" title="新对话 (Ctrl+N)"><span data-icon="edit"></span><span>New Thread</span><kbd>Ctrl N</kbd></button>
+    <button type="button" class="new-chat" id="btn-new" title="新对话 (Ctrl+N)"><span data-icon="edit"></span><span data-ui-label>新对话</span><kbd>Ctrl N</kbd></button>
     <nav class="sidebar-navigation" aria-label="工作台导航">
       <button type="button" class="sidebar-destination" id="btn-control-center" aria-controls="automation-view">
-        <span data-icon="list"></span><span>Console</span><span data-icon="chevron-right"></span>
+        <span data-icon="list"></span><span data-ui-label>中台</span><span data-icon="chevron-right"></span>
       </button>
 
       <button type="button" class="sidebar-destination" id="btn-knowledge" aria-label="知识库" title="知识库" aria-controls="knowledge-view">
-        <span data-icon="folder"></span><span>Vault</span><span data-icon="chevron-right"></span>
+        <span data-icon="folder"></span><span data-ui-label>知识库</span><span data-icon="chevron-right"></span>
       </button>
       <button type="button" class="sidebar-destination" id="btn-artifact-library" aria-haspopup="dialog" hidden>
-        <span data-icon="file"></span><span>Artifacts</span><span data-icon="chevron-right"></span>
+        <span data-icon="file"></span><span data-ui-label>产物库</span><span data-icon="chevron-right"></span>
       </button>
       <button type="button" class="sidebar-destination" id="btn-plugins" aria-controls="plugins-view">
-        <span data-icon="grid"></span><span>Modules</span><span data-icon="chevron-right"></span>
+        <span data-icon="grid"></span><span data-ui-label>插件</span><span id="focus-status" hidden role="timer"></span><span data-icon="chevron-right"></span>
       </button>
     </nav>
     <div class="search-box">
       <span data-icon="search"></span>
-      <input id="search" type="search" placeholder="Search" aria-label="搜索对话" autocomplete="off" spellcheck="false">
+      <input id="search" type="search" placeholder="搜索会话" aria-label="搜索对话" autocomplete="off" spellcheck="false">
       <kbd title="快速切换 (Ctrl+K)">Ctrl K</kbd>
     </div>
     <nav class="conv-list" id="conv-list" aria-label="对话"></nav>
@@ -106,9 +107,10 @@
       <span class="conn" id="conn" role="status"><i class="conn-dot"></i><span id="conn-text">连接中</span></span>
       <button type="button" id="build-fingerprint" class="build-fingerprint" aria-haspopup="dialog" hidden></button>
       <span class="foot-actions">
+        <button type="button" class="icon-btn" id="btn-font" title="调整字号" aria-label="调整字号" aria-haspopup="dialog"><span aria-hidden="true">Aa</span></button>
         <button type="button" class="icon-btn" id="btn-insights" disabled aria-controls="insights-view" title="我的 VERNIER" aria-label="我的 VERNIER"><span data-icon="sparkle"></span></button>
         <button type="button" class="icon-btn" id="btn-about" popovertarget="about-harness" title="关于VERNIER" aria-label="关于VERNIER"><span data-icon="info"></span></button>
-        <button type="button" class="icon-btn" id="btn-settings" title="设置 (Ctrl+,)" aria-label="设置"><span data-icon="settings"></span></button>
+        <button type="button" class="icon-btn" id="btn-settings" title="设置 (Ctrl+,)" aria-label="设置"><span data-icon="settings"></span><span class="settings-label" data-ui-label>设置</span></button>
       </span>
     </div>
   </aside>
@@ -151,6 +153,7 @@
     <div class="panel-tabs" role="tablist" aria-label="详情视图">
       <button type="button" role="tab" data-tab="changes" aria-selected="true">变更</button>
       <button type="button" role="tab" data-tab="files" aria-selected="false">文件</button>
+      <button type="button" role="tab" data-tab="site" aria-selected="false" title="打开网页预览">网页</button>
       <button type="button" role="tab" data-tab="agents" aria-selected="false">子代理</button>
       <button type="button" id="tab-todo" role="tab" data-tab="todo" aria-selected="false">待办</button>
       <button type="button" role="tab" data-tab="research" aria-selected="false">调研</button>
@@ -161,6 +164,18 @@
     <section class="pane" id="pane-files" data-pane="files" role="tabpanel" hidden></section>
     <section class="pane" id="pane-agents" data-pane="agents" role="tabpanel" hidden></section>
     <section class="pane" id="pane-todo" data-pane="todo" role="tabpanel" aria-labelledby="tab-todo" hidden></section>
+    <section class="pane site-pane" id="pane-site" data-pane="site" role="tabpanel" hidden>
+      <form id="site-form">
+        <button type="button" data-site="back" aria-label="后退" disabled>‹</button>
+        <button type="button" data-site="forward" aria-label="前进" disabled>›</button>
+        <button type="button" data-site="reload" aria-label="重新载入" disabled>↻</button>
+        <input id="site-address" type="text" inputmode="url" aria-label="网页地址" placeholder="https:// 或 localhost" autocomplete="off" required>
+        <button type="submit" aria-label="打开网页">→</button>
+        <button type="button" data-site="close" aria-label="关闭网页" disabled>×</button>
+      </form>
+      <div class="site-caption"><span id="site-state" role="status">打开项目开发服务或 HTTPS 网页</span><a id="site-external" hidden rel="noopener noreferrer" target="_blank">浏览器打开 ↗</a></div>
+      <div id="site-surface"></div>
+    </section>
     <section class="pane" id="pane-research" data-pane="research" role="tabpanel" hidden></section>
   </aside>
 </div>

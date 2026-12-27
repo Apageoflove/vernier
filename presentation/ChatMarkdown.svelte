@@ -49,13 +49,42 @@
   function language(code:Element){return /language-([\w+#.-]+)/.exec(code.className)?.[1]??'';}
   /** Only attributes from the sanitized DOM reach Svelte. */
   function attributes(node:Element){return Object.fromEntries([...node.attributes].map(a=>[a.name,a.value]));}
+  function localRef(node:HTMLElement){
+    if(streaming||!H.panels?.projectPath||!H.panels.openArtifact)return '';
+    const linked=node.localName==='a';
+    if(!linked&&(node.localName!=='code'||node.closest('pre,a')))return '';
+    const path=linked?node.getAttribute('href')||'':node.textContent?.trim()||'';
+    if(!path||/^(?:https?:|\/\/|#)/i.test(path)||/[\r\n]/.test(path))return '';
+    if(!linked&&!/\.(?:pdf|docx?|pptx?|xlsx?|csv|tsv|md|html?|txt|png|gif|jpe?g|svg|webp|mp[34]|wav|webm|zip|7z|tar\.gz|json|py|tsx?|js|css|svelte)$/i.test(path))return '';
+    if(linked)return H.panels.projectPath(path)?path:'';
+    // Plain code is not a download promise. Only promote paths backed by a
+    // recorded file change. A bare name must map to a single project file.
+    const key=H.panels.projectPath(path);
+    if(!key)return '';
+    const matches=new Set<string>();
+    for(const turn of H.state.turns){
+      if(turn.undone)continue;
+      for(const b of turn.blocks){
+        if(b.kind!=='change'||!b.change.path||b.change.reverted)continue;
+        const relative=H.panels.projectPath(b.change.path);
+        if(relative===key||!key.includes('/')&&relative.endsWith('/'+key))matches.add(relative);
+      }
+    }
+    return matches.size===1?Array.from(matches)[0]:'';
+  }
   let nodes=$derived(parse(text||''));
 </script>
 {#snippet children(list:ChildNode[])}
   {#each list as node}
     {#if node instanceof HTMLElement}
       {@const code=node.localName==='pre'?node.querySelector('code'):null}
-      {#if code}
+      {@const path=localRef(node)}
+      {#if path}
+        <span class="artifact-ref">
+          <button class="artifact-link" type="button" title={path} onclick={()=>H.panels.openArtifact?.(path)}><span aria-hidden="true">↗</span> {node.textContent||path}</button>
+          <button class="artifact-save" type="button" aria-label={'下载副本 '+path} title="下载副本" onclick={()=>H.panels.openArtifact?.(path,true)}>↓</button>
+        </span>
+      {:else if code}
         <div class="code-block"><div class="code-head"><span class="code-lang">{language(code)||'text'}</span>
           {#if !streaming&&H.composer?.setText}<button type="button" class="draft-code" title="仅放入空白草稿，不执行" onclick={()=>{
             if(!H.composer.isEmpty()){H.toast('当前已有草稿，请复制代码后插入。','info');return;}

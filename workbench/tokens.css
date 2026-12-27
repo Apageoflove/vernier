@@ -49,17 +49,17 @@
 
   --mark-image: url(/assets/brand-mark.svg); --ui-font-size: 14px;
   --p: 0; /* progress fraction, set inline per element */
-  --fs-2xs: calc(var(--ui-font-size) - 4px);   /* 10 */
-  --fs-xs: calc(var(--ui-font-size) - 3px);    /* 11 */
-  --fs-sm: calc(var(--ui-font-size) - 2px);    /* 12 */
-  --fs-caption: calc(var(--ui-font-size) - 1px); /* 13 */
+  --fs-2xs: max(10px, calc(var(--ui-font-size) - 4px));   /* 10 */
+  --fs-xs: max(10px, calc(var(--ui-font-size) - 3px));    /* 11 */
+  --fs-sm: max(11px, calc(var(--ui-font-size) - 2px));    /* 12 */
+  --fs-caption: max(11px, calc(var(--ui-font-size) - 1px)); /* 13 */
   --fs-base: var(--ui-font-size);              /* 14 */
   --fs-md: calc(var(--ui-font-size) + 1px);    /* 15 */
   --fs-lg: calc(var(--ui-font-size) + 2px);    /* 16 */
   --fs-xl: calc(var(--ui-font-size) + 4px);    /* 18 */
   --fs-2xl: calc(var(--ui-font-size) + 8px);   /* 22 */
   --fs-3xl: calc(var(--ui-font-size) + 14px);  /* 28 */
-  --fs-code: calc(var(--ui-font-size) - 1.5px);
+  --fs-code: max(11px, calc(var(--ui-font-size) - 2px));
 
   --lh-tight: 1.25;
   --lh-snug: 1.45;
@@ -393,4 +393,15 @@
   --shadow-composer: var(--shadow-md);
   --shadow-pop: var(--shadow-lg);
   --r: 8px;
+}
+
+/* Native popups may inherit the light text but discard the field's translucent background. */
+select option, select optgroup {
+  color: var(--text-1);
+  background-color: var(--surface-overlay);
+}
+select :is(option, optgroup):disabled { color: var(--text-3); }
+@media (forced-colors: active) {
+  select option, select optgroup { background-color: Canvas; color: CanvasText; }
+  select :is(option, optgroup):disabled { color: GrayText; }
 }

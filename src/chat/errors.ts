@@ -13,6 +13,12 @@ const rules: Array<[ModelErrorKind, RegExp]> = [
   ['invalid_request', /(?<![0-9])(400|404|422)(?![0-9])|invalid request|bad request|invalid_request_error|model not found|does not exist/i],
 ];
 
+/** Narrow Magpie upstream rejection. Never relay arbitrary 400s (for example malformed tool payloads). */
+export function missingUpstream(message: string): boolean {
+  return /^magpie API error \(400\):/i.test(message) &&
+    /\bmodel id\s*:\s*[^,\r\n]{1,200},\s*has no provider supported\b/i.test(message);
+}
+
 export function classifyModelError(message: string | null | undefined): ModelErrorKind {
   const text = String(message ?? '');
   for (const [kind, pattern] of rules) if (pattern.test(text)) return kind;

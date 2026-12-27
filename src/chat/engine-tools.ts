@@ -24,7 +24,7 @@ import { projectEditTool } from './project-edit.ts';
 import { checkedFileEncoding, projectReadTool } from './project-read.ts';
 import { projectBashTool, projectPowerShellTool, type ShellControl, type ShellObserver } from './project-shell.ts';
 import type { ExecutionBackend } from '../execution/backend.ts';
-import { createWindowsShellBackend } from '../execution/windows-shell.ts';
+import { createWindowsShellBackend, installedShellExecutor } from '../execution/windows-shell.ts';
 import { renderSystemDelta } from './prompt-cache.ts';
 import { RULE_DIR, loadRuleFile, type ProjectRules } from './prompts.ts';
 import { RoundProgress } from './round-progress.ts';
@@ -92,6 +92,7 @@ export type HookTarget = {
 
 type ToolHooksOptions = {
   interactiveShellApproval?: boolean;
+  desktopShell?: boolean;
   runtime: string;
   store: ChatStore;
   bus: EventBus;
@@ -268,10 +269,12 @@ export function createToolHooks(options: ToolHooksOptions) {
       // getter, so a session built before the backend existed still gets the local one.
       const backend = target.executionBackend?.();
       const isolationRequired = process.platform === 'win32' && !backend;
-      const mxcExecutor = isolationRequired ? process.env.HARNESS_WINDOWS_MXC_EXE?.trim() : undefined;
-      const mxcRuntime = isolationRequired ? process.env.HARNESS_DATA_ROOT?.trim() : undefined;
+      const mxcExecutor = isolationRequired ? process.env.HARNESS_WINDOWS_MXC_EXE?.trim()
+        ?? (options.desktopShell ? installedShellExecutor() : undefined) : undefined;
+      const mxcRuntime = isolationRequired ? process.env.HARNESS_DATA_ROOT?.trim() || runtime : undefined;
       const isolated = mxcExecutor && mxcRuntime
-        ? createWindowsShellBackend({ executor: mxcExecutor, runtimeRoot: mxcRuntime, bash: requireBash }) : undefined;
+        ? createWindowsShellBackend({ executor: mxcExecutor, runtimeRoot: mxcRuntime, bash: requireBash, desktop: options.desktopShell,
+          protectedRoots: () => [runtime, ...options.settings().protectedRoots] }) : undefined;
       const isolatedCalls = new Map<string, string>();
       const shellControl: ShellControl = { ...target.shellControl, backend(id, command) {
         const expected = isolatedCalls.get(id);
@@ -488,6 +491,7 @@ export function createToolHooks(options: ToolHooksOptions) {
           shellNeedsIsolation(command, shellName);
         let verdict = decide({
           tool: backgroundStart ? shellName : event.toolName, args: decisionArgs, mode, project: target.project(),
+          restrictPublicSearch: !!remote || host?.origin !== 'user' || !run?.manualProject || !!target.managedReads,
           confirmExternalWrites: options.interactiveShellApproval,
           sessionAllowlist: grants, settingsAllowlist: settings.commandAllowlist,
           access: target.access(), protectedRoots: settings.protectedRoots, runtime,
@@ -552,7 +556,9 @@ export function createToolHooks(options: ToolHooksOptions) {
           verdict = { ...verdict, decision: 'ask', reason: 'Windows 隔离不可用。仅本次允许在本机前台执行，命令可能更改项目外的文件。' + (verdict.decision === 'ask' ? ' ' + verdict.reason : '') };
         } else if (contain && (backgroundStart || !isolated)) {
           isolationMissing = true;
-          return deny(backgroundStart ? '后台命令需要隔离，请改用前台 Shell 并逐次确认' : '全部权限模式需要 Windows 隔离后端，当前未配置，命令没有执行。切换为手动确认后可逐次审批');
+          return deny(backgroundStart ? '后台命令需要隔离，请改用前台 Shell 并逐次确认'
+            : target.child ? '子代理缺少 Windows 隔离后端，命令未执行。读取和检索请改用 read、grep、find、ls。若需运行脚本，向主会话报告待验证项，请勿重试。'
+            : '全部权限模式需要 Windows 隔离后端，当前未配置，命令没有执行。切换为手动确认后可逐次审批');
         }
         if (target.managedReads && verdict.category === 'read' && verdict.path) {
           const project = target.project();
@@ -856,6 +862,7 @@ function writeContent(tool: string, args: Record<string, unknown>): string | nul
 function approvalDetails(tool: string, args: Record<string, unknown>, path: string | undefined): string {
   if (tool === 'knowledge_search') return `检索词：${redact(String(args.query ?? '')).slice(0, 180)}`;
   if (tool === 'knowledge_read') return `资料：${redact(String(args.documentId ?? ''))} · v${String(args.version ?? '')}`;
+  if (tool === 'paper_lookup') return 'Crossref · '+String(args.mode)+' · '+redact(String(args.query??'')).slice(0,180)+(args.year?' · '+String(args.year):'');
   if (tool === 'public_research_search') return `查询词：${redact(String(args.query ?? '')).slice(0, 180)}`;
   if (tool === 'plugin_call') return `${redact(JSON.stringify(args.arguments ?? {})).slice(0, 4000)}`;
   if (tool === 'powershell' || tool === 'bash' || tool === BACKGROUND_TOOL) return `运行命令：${redact(String(args.command ?? '')).slice(0, 500)}`;

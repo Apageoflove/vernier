@@ -10,7 +10,7 @@ import { openChatStore } from '../../src/chat/store.ts';
 import type { ToolDefinition } from '../../src/chat/types.ts';
 import { tmpRoot } from '../helpers/platform.ts';
 
-const names = ['adas-badcase-triage', 'adas-drive-log-diff', 'adas-excel-stats', 'apple-hig-ui', 'benchmark-iteration', 'expert-clarify-verify', 'expert-delegation-evidence', 'expert-video-preflight', 'google-material-ui', 'humanizer-zh', 'project-handoff'];
+const names = ['adas-badcase-triage', 'adas-drive-log-diff', 'adas-excel-stats', 'apple-hig-ui', 'benchmark-iteration', 'evidence-audit', 'expert-clarify-verify', 'expert-delegation-evidence', 'expert-video-preflight', 'google-material-ui', 'humanizer-zh', 'paper-research', 'project-handoff'];
 const video = 'expert-video-preflight';
 const manifest = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\nBody.\n`;
 

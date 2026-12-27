@@ -56,7 +56,10 @@ test('desktop dictation keeps core buttons reachable, cancels late text and comm
   assert.equal(await page.evaluate(()=>window.voiceStarts),1);
   await input.dispatchEvent('compositionend');
   await page.locator('#mode-switch [data-mode=assistant]').click();
-  await page.locator('[data-action=bot-access]').waitFor();
+  await page.locator('#bot-dock [data-action=bot-access]').waitFor();
+  assert.equal(await input.inputValue(),'前文\n后文');
+  await page.locator('#bot-expand').click();
+  await page.locator('[data-action=bot-access]').first().waitFor();
   assert.equal(await page.locator('#chip-permission').isVisible(),false);
   assert.equal(await mic.isVisible(),true);
   await page.locator('#btn-composer-tools').click();

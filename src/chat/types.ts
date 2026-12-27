@@ -66,6 +66,9 @@ export type Conversation = {
   compactionPolicy?: { modelId: string; paused?: boolean; enabled: boolean; percent: number; effectiveWindow?: number; thresholdTokens: number | null };
   id: string;
   title: string;
+  /** Derived only for display. Keep the original title for exports and renames. */
+  sidebarTitle?: string;
+  manualTitle?: boolean;
   /** Absolute project directory; tools run with this cwd. */
   project: string;
   modelId: string | null;
@@ -383,6 +386,8 @@ export type CustomProvider = {
     supportedReasoningLevels?: readonly string[]; reasoningSubset?: readonly string[]; reasoningOffMode?: ReasoningOffMode;
     /** Added by hand (not from /models); kept when the list is refreshed. */
     manual?: boolean;
+    /** Explicit consent from saved provider settings. Discovery alone never authorizes Auto. */
+    autoBilling?: import('./magpie-auto.ts').BillingTier;
     /** Where each stored value came from; "user" values are never replaced by a refresh. */
     sources?: Partial<Record<"contextWindow" | "maxOutputTokens" | "vision" | "video" | "toolCall" | "reasoning", "auto" | "user">> }>;
   enabled: boolean;
@@ -392,6 +397,7 @@ export type ChatSettings = {
   defaultModelId: string | null;
   permission: PermissionMode;
   thinking: ThinkingLevel;
+  language?: "zh-CN" | "en";
   theme: "system" | "light" | "dark";
   fontSize: number;
   sendKey: "enter" | "ctrl-enter";
@@ -447,6 +453,8 @@ export function defaultFeatureFlags(): FeatureFlags {
 }
 
 export type AssistantSettings = {
+  /** Default for local Bot conversations only. Never changes Coding or IM routing. */
+  mainModelId?: string | null;
   /** What the assistant's read-only coding tools may return: nothing, summaries, or full read-only text. */
   codingAccess: "off" | "summary" | "full";
   /** Project folders (and everything below them) the assistant never sees. */
@@ -700,7 +708,7 @@ export interface ChatStore {
   saveConversation(conversation: Conversation): void;
   deleteConversation(id: string): void;
   /** Latest visible terminal results eligible for a status badge, read without loading full turns. */
-  latestVisibleTurnResults(conversationId?: string, assessments?:Map<string,DeliveryAssessment>): ReadonlyMap<string, 'done' | 'error'>;
+  latestVisibleTurnResults(conversationId?: string, assessments?:Map<string,DeliveryAssessment>, topics?:Map<string,{first:string;latest:string}>): ReadonlyMap<string, 'done' | 'error'>;
   listTurns(conversationId: string, includeHidden?: boolean): Turn[];
   getTurn(turnId: string): Turn | null;
   saveTurn(turn: Turn): void;
@@ -714,7 +722,11 @@ export interface ChatStore {
 }
 
 export interface ModelCatalog {
+  /** Desktop Auto only. The manual picker deliberately retains the complete catalog. */
+  autoPool?(): import('./magpie-auto.ts').AutoPool;
+  holdAuto?(id:string):void;
   /** In-process connection identity, never a permission or a provider secret. */
+  registeredGeneration?(runtime:object,id:string): string|undefined;
   directKey?(id:string): import('./direct-route.ts').DirectKey|undefined;
   /** Host policy is read-only. Cached picker rows do not attest current service or spending terms. */
   readonly relayOrder?: readonly string[];
@@ -874,6 +886,7 @@ export interface ChatEngine {
   sessionInjections?(id: string, turnId?: string, patch?: { key: string; enabled: boolean }): InjectionView | null;
   isBusy?(id: string): boolean;
   setDesktopUpdatePending?(pending: boolean): boolean;
+  projectHistory?(id: string, before: number): ReturnType<typeof import('./project-history.ts').projectHistory>;
   exportTranscript?(id: string): unknown;
   importTranscript?(bundle: unknown, project: string): Conversation;
   ledger?(id: string, method: string, input: Record<string, unknown>): import('./requirements-ledger.ts').Requirement[];

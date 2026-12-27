@@ -155,6 +155,30 @@ export async function previewHtml(project:string,path:string,roots:readonly stri
   return jpeg ? {...source,jpeg} : {...source,notice:'静态渲染失败，当前显示源码。请检查本地 Playwright 和 Chromium。'};
 }
 
+/** Only the operator can export an ordinary project file. Recheck identity on the opened handle. */
+export async function downloadFile(project:string,path:string,roots:readonly string[]){
+  const protectedRoots=withProtectedFloor(roots);
+  if(!inWorkZone(project,protectedRoots)||!inWorkZone(pathApi.resolve(project,path),protectedRoots))throw new Error('文件位于受保护目录');
+  const t=await target(project,path);
+  if(!t.stat.isFile()||t.stat.nlink!==1||t.stat.size>64*1024*1024)
+    throw new Error('下载仅支持 64 MB 以内的普通文件。可在文件管理器中定位原件。');
+  const file=await open(t.file,'r');
+  try{
+    const stat=await file.stat();
+    if(!stat.isFile()||stat.dev!==t.stat.dev||stat.ino!==t.stat.ino||stat.nlink!==1||
+       stat.size!==t.stat.size||!samePath(await realpath(t.file),t.file))throw new Error('文件已变化，请重新选择');
+    const bytes=Buffer.alloc(stat.size);
+    for(let at=0;at<bytes.length;){
+      const part=await file.read(bytes,at,bytes.length-at,at);
+      if(!part.bytesRead)throw new Error('下载期间文件已变化');
+      at+=part.bytesRead;
+    }
+    const end=await file.stat();
+    if(end.size!==stat.size||end.mtimeMs!==stat.mtimeMs||end.ctimeMs!==stat.ctimeMs)throw new Error('下载期间文件已变化');
+    return bytes;
+  }finally{await file.close();}
+}
+
 /** Return media bytes or a rendered PDF page, exclusively through the authenticated POST. */
 export async function mediaFile(project:string,path:string,page=1){
   const t=await target(project,path);

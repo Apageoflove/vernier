@@ -70,7 +70,7 @@
 <section class="set-card"><h3>导入 MausBot 角色</h3>
 <p class="field-hint">只读取所选配置。任务需单独导入，初始为暂停。不会导入密钥或接收名单。</p>
 <div class="row wrap"><button class="btn" disabled={busy} onclick={()=>load()}>选择 MausBot 数据目录</button>
-<button type="button" class="btn" disabled={busy} onclick={()=>chooser.click()}>选择文件</button><span class="file-name">{selection}</span>
+<button type="button" class="btn" disabled={busy} onclick={()=>chooser.click()}>选择文件</button><span class:file-name={selection!=='未选择文件'} data-ui-label>{selection}</span>
 <input bind:this={chooser} hidden type="file" multiple accept=".json" disabled={busy} aria-label="选择 bots.json 和可选 routines.json" onchange={e=>{const files=Array.from(e.currentTarget.files??[]);selection=files.map(f=>f.name).join('、');e.currentTarget.value='';void load(files)}}/></div>
 <select class="input" aria-label="待迁移角色" disabled={busy} bind:value={selected}>{#each profiles as p,i}<option value={String(i)}>{p.name} · {p.id}</option>{/each}</select>
 {#if profile}

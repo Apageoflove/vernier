@@ -56,3 +56,62 @@ test('same task, different child roles get different models, rungs and isolated 
  assert.equal(choose('implement',failures)?.id,'b/code');
  assert.equal(routeSubagentModel(p('verify'),'检查','balanced',[{...catalog[0],toolCall:false}]),null);
 });
+
+test('quality precedes tariff discounts within the same tier for specialists and substantial work',()=>{
+ const cheap=item('a/text',0),capable=item('b/code',100);
+ const worker={name:'implement',systemPrompt:'same',modelHint:'inherit'};
+ const child=routeSubagentModel(worker,'implement','balanced',[cheap,capable])!;
+ assert.equal(child.primary.id,capable.id);
+ assert.match(child.why,/质量优先.*暂无同类验收记录/);
+ const expert=item('b/engine',100);
+ const depth={...work,strategy:'deep' as const};
+ const unverified=[{status:'done',modelId:cheap.id,userText:work.text} as Turn];
+ assert.match(chooseAuto(depth,[cheap],unverified)!.why,/暂无同类验收记录/);
+ const verified={status:'done',modelId:expert.id,userText:work.text,assessment:{verification:'verified'}} as Turn;
+ assert.equal(chooseAuto(depth,[cheap,expert],[verified])?.primary.id,expert.id);
+ assert.equal(chooseAuto(depth,[cheap,expert],[{...verified,undone:true}])?.primary.id,cheap.id);
+ assert.equal(routeSubagentModel(worker,'implement','deep',[cheap,capable],[],cheap.id)?.primary.id,cheap.id);
+});
+
+import {attachBenchmarks,benchmarkFor,type BillingTier} from '../../src/chat/magpie-auto.ts';
+test('strong shared task evidence can remove a prepaid route without an inference race or paid tier escalation',()=>{
+ const a=item('lab/alpha-2.1',1),b=item('second/beta',20),c=item('third/omega',100);
+ const tiers=new Map<string,BillingTier>([[a.id,'plan'],[b.id,'free'],[c.id,'metered']]);
+ const profile={name:'implement',modelHint:'inherit',systemPrompt:''};
+ const pick=(role='implement',pin?:string)=>routeSubagentModel({...profile,name:role},'实现','deep',[a,b,c],[],pin,tiers)!;
+ const now=Date.now();
+ const score=(release:string,value:number,accuracy:number)=>({release,shortName:release,isReasoning:true,
+  suffix:'High',intelligenceIndex:value,scores:{'frontiercode-2-0':value/100,'omniscience-accuracy':accuracy}});
+ const aa={version:1,source:'https://artificialanalysis.ai/leaderboards/models',observedAt:now,
+  rows:[score('alpha-2-1',24,.95),score('beta',41,.6),score('omega',78,.99)]};
+ assert.equal(pick().primary.id,a.id);
+ attachBenchmarks(tiers,aa,now);
+ assert.equal(pick().primary.id,b.id);
+ assert.match(pick().why,/AA .*frontiercode.*排除 1/);
+ const unknown=item('unrated/large-pro',0);
+ const same=new Map(tiers);same.set(b.id,'plan');same.set(unknown.id,'plan');
+ attachBenchmarks(same,aa,now);
+ assert.equal(routeSubagentModel(profile,'实现','deep',[a,b,c,unknown],[],null,same)?.primary.id,b.id);
+ assert.equal(pick('verify').primary.id,a.id);
+ assert.equal(pick('implement',a.id).primary.id,a.id);
+ assert.equal(benchmarkFor(tiers,a.id,'low'),undefined);
+ assert.equal(benchmarkFor(new Map(tiers),a.id,'high'),undefined);
+ assert.equal(chooseAuto(work,[a,b,c],[],tiers)?.primary.id,a.id);
+ for(const invalid of [{observedAt:now-31*86400000},{observedAt:now+1},{source:'untrusted'},
+   {rows:[...aa.rows,aa.rows[1]]},{rows:[aa.rows[0],score('beta-2',80,.96)]},
+   {rows:[aa.rows[0],score('beta',27,.96)]},{rows:[aa.rows[0],{...aa.rows[1],scores:{}}]}]){
+  attachBenchmarks(tiers,{...aa,...invalid},now);
+  assert.equal(pick().primary.id,a.id);
+ }
+});
+test('recent independent evidence takes priority and stays scoped to the assigned role',()=>{
+ const a=item('lab/small',1),b=item('other/pro',10);
+ const tiers=new Map<string,BillingTier>([[a.id,'free'],[b.id,'plan']]);
+ const history=Array.from({length:4},()=>({status:'done',userText:'检查',blocks:[a,b].map(m=>({
+     kind:'subagent',status:'completed',agentType:'verify',hostReceipt:{},modelId:m.id,verdict:m===a?'PASS':'FAIL'
+ }))} as unknown as Turn));
+ const plan=(role:string,prev:Turn[])=>chooseAuto({...work,role},[a,b],prev,tiers)?.primary.id;
+ assert.equal(plan('verify',history),a.id);
+ assert.equal(plan('review',history),b.id);
+ assert.equal(plan('verify',history.map(t=>({...t,hidden:true}))),b.id);
+});

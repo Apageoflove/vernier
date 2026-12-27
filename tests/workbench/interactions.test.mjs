@@ -56,6 +56,11 @@ for (const legacy of [true, false]) test('Workbench interactions in Chromium · 
     await page.locator('#btn-toggle-right').click();
     await page.locator('[data-tab=changes]').press('End');
     assert.equal(await focused(), 'research');
+    await page.locator('[data-tab=files]').press('ArrowRight');
+    assert.equal(await focused(), 'site');
+    assert.ok(await page.locator('#site-address').isVisible());
+    await page.keyboard.press('End');
+    assert.equal(await focused(), 'research');
     await page.keyboard.press('ArrowRight');
     assert.equal(await focused(), 'changes');
     await page.locator('#btn-close-right').press('ArrowLeft');

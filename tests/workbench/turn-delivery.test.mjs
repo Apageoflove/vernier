@@ -600,7 +600,17 @@ async function openBatchPreview(page, fixture) {
   assert.deepEqual(response.request().postDataJSON(), { turnId: fixture.turn.id });
   const dialog = page.getByRole('dialog', { name: '撤销本轮改动', exact: true });
   await dialog.waitFor();
-  return { dialog, preview: await response.json() };
+  const preview = await response.json();
+  const files = dialog.locator('.rewind-files details');
+  assert.equal(await files.count(), preview.files.length);
+  if (preview.files.length) {
+    const row = files.first();
+    assert.equal(await row.locator('summary').getAttribute('title'), preview.files[0].path);
+    await row.locator('summary').click();
+    await row.locator('.rewind-path').waitFor();
+    await row.locator('summary').click();
+  }
+  return { dialog, preview };
 }
 
 /** Open the first turn's review directly from its rendered card, even while running. */

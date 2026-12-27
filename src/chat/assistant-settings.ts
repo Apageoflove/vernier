@@ -24,6 +24,9 @@ function validZone(zone: string): boolean {
 export function patchAssistantSettings(base: AssistantSettings | undefined, patch: unknown): AssistantSettings {
   const next = assistantSettings({ assistant: base });
   if (!isRecord(patch)) return next;
+  if (patch.mainModelId === null) next.mainModelId = null;
+  else if (typeof patch.mainModelId === 'string' && patch.mainModelId.trim() && patch.mainModelId.length <= 300 && !/[\x00-\x1f]/.test(patch.mainModelId))
+    next.mainModelId = patch.mainModelId.trim();
   if (patch.codingAccess === "off" || patch.codingAccess === "summary" || patch.codingAccess === "full") next.codingAccess = patch.codingAccess;
   if (Array.isArray(patch.excludedProjects)) {
     const seen = new Set<string>();

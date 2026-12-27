@@ -24,16 +24,48 @@
   }
   let checks=$state<{value:string;checked:boolean}[]>([]);
   let status=$state(''),model=$state(''),suggestion=$state<string|null>(null),proposal=$state(''),usage=$state('');
-  let versions=$state<string[]>([]),picked=$state(-1),discarded=$state(0);
-  // Revisit alternatives without a request. Preserve edits before changing versions.
-  function revisit(index:number) {
-    if(busy||index<0||!versions[index]||!current(revision))return;
-    if(picked>=0)versions[picked]=proposal;
-    picked=index;
-    proposal=suggestion=versions[index];
-    status='已切换版本。应用前可以继续编辑。';
+  // Keep the validated model text separate from the editable copy, even across version switches.
+  type Version={accepted:string;edited:string;extra:string;style:string;local:boolean};
+  let versions=$state<Version[]>([]),picked=$state(-1),discarded=$state(0);
+  let feedback=$state(''),reference=$state(''),share=$state(false),target=$state('');
+  let style=$state('表达清晰'),reviewing=$state(false),recover=$state(false);
+  const styles=['表达清晰','更简洁','突出验收标准'];
+  // Only user-authored requirements belong in the baseline. Never promote a project summary or a prior suggestion.
+  function source(extra:string){
+    if(!extra.trim())return original;
+    const separator=/[\n\r]/u.test(original)?'\n':/[。！？!?；;.]$/u.test(original.trimEnd())?' ':'。';
+    return original+separator+extra.trim();
   }
-  let feedback=$state(''),reference=$state(''),share=$state(false),history=$state<string[]>([]),target=$state('');
+  function revisit(index:number) {
+    if(busy||!versions[index]||!current(revision))return;
+    if(picked>=0)versions[picked].edited=proposal;
+    picked=index;
+    const version=versions[index];
+    proposal=version.edited;suggestion=version.accepted;
+    feedback=version.extra;style=version.style;
+    reviewing=true;recover=false;status='';
+  }
+  async function present(value:string,local:boolean){
+    if(picked>=0)versions[picked].edited=proposal;
+    if(versions.length===8)discarded++;
+    versions=[...versions.slice(-7),{accepted:value,edited:value,extra:feedback,style,local}];
+    picked=versions.length-1;
+    proposal=suggestion=value;reviewing=true;recover=false;
+    status=local?'已用你写的内容创建本地草稿，未再调用模型。':value===original?'模型未改动原稿。你可以直接编辑建议。':'';
+    const token=revision;
+    await tick();
+    if(current(token))dialog.querySelector<HTMLTextAreaElement>('#prompt-optimize-edit')?.focus();
+  }
+  function localEdit(){
+    if(busy||!current(revision))return;
+    const value=source(feedback);
+    if(new Blob([value]).size>8192){status='原稿和补充要求合计超过 8192 字节，请先缩短。';return;}
+    void present(value,true);
+  }
+  function adjust(){
+    if(busy||!current(revision))return;
+    reviewing=false;recover=false;status='';
+  }
   let stale=$state(false),busy=$state(false),guidance=$state.raw<Guidance>();
   let project=$state<string|null>(null),id=$state<string|null>(null),revision=0;
   let note=$state(''),truncated=$state(false),composing=false;
@@ -121,7 +153,8 @@
     cursor=0;answers=prompts.map(()=>'');
     if((next==='draft'||next==='optimize')&&!original.trim()){H.toast('请先在消息框输入任务描述。');focus();return;}
     revision++;status=usage=proposal=model=preview=assumption=boundary=acceptance='';
-    feedback='';history=[];versions=[];picked=-1;discarded=0;share=false;
+    feedback='';versions=[];picked=-1;discarded=0;share=false;
+    reviewing=recover=false;style=styles[0];
     const session=H.current()||H.state.draft;
     target=session.autoRoute&&session.autoRoute!=='manual'?'Auto':currentModel(H)||'';
     reference=[project?'项目 · '+H.fmt.base(project):'',...H.state.turns.filter(t=>t.conversationId===id&&!t.hidden&&t.status==='done')
@@ -133,6 +166,7 @@
     await tick();
     if(mode!==next)return;
     dialog.showModal();
+    if(next==='optimize')dialog.querySelector<HTMLElement>('#prompt-optimize-title')?.focus();
     if(next==='note')isolate();
     if(next==='clarify')advance(0);
     if(next==='guidance')void refresh();
@@ -179,30 +213,30 @@
   /** Only opt-in excerpts are sent. Window notes, attachments and hidden turns stay local. */
   async function generate(){
     const token=revision,modelId=model;
-    if(busy||!modelId||suggestion!==null&&!feedback.trim()||!current(token))return;
+    if(busy||reviewing||!modelId||!current(token))return;
     if(!H.state.models.some(m=>m.id===modelId)){status='模型列表已更新，请重新打开优化。';return;}
-    busy=true;status='正在生成建议，原稿保持不变。';
+    const basis=source(feedback);
+    if(new Blob([basis]).size>8192){status='原稿和补充要求合计超过 8192 字节，请先缩短。';return;}
+    busy=true;recover=false;usage='';status='正在生成建议，原稿保持不变。';
     try{
-      const direction=feedback.trim();
-      const context=[share?reference.trim():'',...history.slice(-3),proposal?'上一版 · '+proposal.slice(0,800):'',direction?'本轮意图 · '+direction:''].filter(Boolean).join('\n');
+      const context=[style===styles[0]?'':'润色方向 · '+style,share?reference.trim():'',
+        proposal?'上一版 · '+proposal.slice(0,800):''].filter(Boolean).join('\n');
       const destination=target==='Auto'?(H.state.turns.at(-1)?.modelId||modelId):target||modelId;
-      const result=await H.api.skillSettings('prompt-optimize',{modelId,text:original,confirmBilling:true,...(context||destination!==modelId?{target:destination,context}:{})});
+      const result=await H.api.skillSettings('prompt-optimize',{modelId,text:basis,confirmBilling:true,...(context||destination!==modelId?{target:destination,context}:{})});
       if(!current(token)||result.modelId!==modelId||model!==modelId)return;
       const u=result.usage;
-      usage=u?'本次优化共 '+u.totalTokens+' tokens，输入 '+u.input+'，缓存读写 '+(u.cacheRead+u.cacheWrite)+'，输出 '+u.output+'（上限 '+result.maxTokens+'）。':'本次优化用量未报告。';
-      if(result.reason!==null||typeof result.text!=='string'||!result.text.trim()){status=result.reason||'未获得有效建议，原稿保持不变。';return;}
-      if(direction)history.push('补充 · '+direction);
-      feedback='';
-      if(picked>=0)versions[picked]=proposal;
-      if(versions.length===8)discarded++;
-      versions=[...versions.slice(-7),result.text];
-      picked=versions.length-1;
-      proposal=suggestion=result.text;status='请核对差异。应用前可以编辑建议，编辑复核不再调用模型。';
-      await tick();
-      if(current(token))dialog.querySelector<HTMLTextAreaElement>('#prompt-optimize-edit')?.focus();
+      usage=u?'上次模型调用共 '+u.totalTokens+' tokens，输入 '+u.input+'，缓存读写 '+(u.cacheRead+u.cacheWrite)+'，输出 '+u.output+'（上限 '+result.maxTokens+'）。':'模型未返回本次用量。';
+      if(result.reason!==null||typeof result.text!=='string'||!result.text.trim()){
+        recover=true;
+        status=result.reason==='否定条件已变化'?'模型新增、删掉或改写了否定句，已拦下这版建议。原稿和补充要求都还在。':
+          (result.reason||'未获得完整建议')+'。原稿和补充要求都还在。';
+        return;
+      }
+      await present(result.text,false);
     }catch(error){
       if(current(token))status=error instanceof Error&&'status' in error&&error.status===400?
         error.message:'优化请求失败，已保留原稿。';
+      if(current(token))recover=true;
     }
     finally{if(token===revision)busy=false;}
   }
@@ -212,12 +246,13 @@
     if(busy||!current(token)||mode!=='draft'&&mode!=='optimize'&&mode!=='clarify')return;
     const value=mode==='optimize'?proposal:preview,kind=mode==='optimize'?'optimize':'draft';
     if(!value.trim()||value===original)return;
-    if(mode==='optimize'&&suggestion!==proposal){
+    if(mode==='optimize'&&(!reviewing||picked<0))return;
+    if(mode==='optimize'&&(versions[picked].local||suggestion!==proposal)){
       busy=true;
       try{
-        const check=await H.api.skillSettings('prompt-optimize/validate',{text:original,proposal});
+        const check=await H.api.skillSettings('prompt-optimize/validate',{text:source(versions[picked].extra),proposal});
         if(!current(token)||value!==proposal)return;
-        if(check.reason!==null){status=check.reason||'无法核对编辑结果。';return;}
+        if(check.reason!==null){status=(check.reason||'无法核对编辑结果')+'。请对照原稿和补充要求恢复相关内容，再应用。复核不调用模型。';return;}
       }catch{if(current(token))status='本地复核失败，原稿保持不变。';return;}
       finally{if(token===revision)busy=false;}
     }
@@ -278,46 +313,69 @@
         <button type="button" class="btn primary" disabled={!preview||stale} onclick={commit}>应用到草稿</button></div>
     {:else if mode==='optimize'}
       {@const destination=target==='Auto'?(H.state.turns.at(-1)?.modelId||model):target||model}
-      <div class="intent-head"><h2 id="prompt-optimize-title">优化草稿</h2>
-        <span class="intent-badge" title={destination}>{target==='Auto'?'Auto · ':''}{(/claude|gpt|glm|gemini/i.test(destination))?'愿景与验收':'工程细节'}</span>
+      <div class="optimize-scroll">
+      <div class="intent-head"><h2 id="prompt-optimize-title" tabindex="-1">优化草稿</h2>
+        <span class="intent-badge">{reviewing?'2 / 2　核对修改':'1 / 2　设置要求'}</span>
       </div>
-      <div class="intent-models"><div>执行目标<strong title={destination}>{destination||'跟随优化模型'}</strong></div>
-      <label class="field">独立优化模型<select id="prompt-optimize-model" class="input" data-native="true" bind:value={model} disabled={busy||stale||suggestion!==null}>
-        <option value="">{H.state.models.length?'请选择优化模型':'暂无可用模型'}</option>
-        {#each H.state.models as m}<option value={m.id}>{m.label&&m.id!==m.label?m.label+' · ':''}{m.id}</option>{/each}
-      </select></label></div>
-      <p class="field-hint">每次生成可能计费。提交原稿、补充意图和上一版节选，输出最多 2048 tokens。附件和私密便笺留在本机。</p>
-      {#if versions.length}
+      <p class="optimize-intro">{reviewing?'建议可以直接编辑。应用只会替换输入框里的文字，发送前还可以撤销。':'选一个模型生成提示词建议，满意后再放回输入框。不会自动发送。'}</p>
+      {#if reviewing&&versions.length>1}
         <div class="draft-versions" role="group" aria-label="本次共创版本">
-          <span>本次共创</span>
+          <span>对比版本</span>
           {#each versions as version,i}
-            <button type="button" disabled={busy||stale} title={version.slice(0,120)} aria-pressed={i===picked} onclick={()=>revisit(i)}>第 {discarded+i+1} 版</button>
+            <button type="button" disabled={busy||stale} title={version.edited.slice(0,120)} aria-pressed={i===picked} onclick={()=>revisit(i)}>第 {discarded+i+1} 版{version.local?' · 本地':''}</button>
           {/each}
-          <small>{proposal.length} 字</small>
         </div>
       {/if}
-      <div class="intent-pair" class:comparing={suggestion!==null}>
-      <label class="field">原稿<textarea class="input mono" id="prompt-optimize-original" readonly rows="4" value={original}></textarea></label>
-      <div hidden={suggestion===null}>
-        <label class="field">优化建议（可编辑）<textarea id="prompt-optimize-edit" class="input mono" rows="4" maxlength="8192" readonly={busy||stale} oninput={()=>{if(current(revision))status='';}} bind:value={proposal}></textarea></label>
-      </div></div>
-      {#if reference}
-        <label class="intent-share"><input type="checkbox" bind:checked={share} disabled={busy||stale}/> 附上可编辑的项目与会话摘要</label>
-        {#if share}<textarea class="input" aria-label="项目与会话摘要" rows="2" maxlength="650" disabled={busy||stale} bind:value={reference}></textarea>{/if}
-      {/if}
-      {#each history.slice(-2) as step}<p class="intent-history">{step}</p>{/each}
-      <label class="field">补充意图<textarea class="input" id="prompt-feedback" onkeydown={e=>{if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'&&feedback.trim()){e.preventDefault();void generate();}}} rows={suggestion===null?2:1} maxlength="300" disabled={busy||stale} bind:value={feedback} placeholder="想改哪里？写下目标、约束或验收条件。Ctrl + Enter 生成"></textarea></label>
-      <div hidden={suggestion===null}>
-        <details><summary>与原稿的差异</summary><div class="detail-pre">
+      <div class="intent-pair" class:comparing={reviewing}>
+        <label class="field">{reviewing&&feedback.trim()?'原稿与补充要求':'原稿'}<textarea class="input mono" id="prompt-optimize-original" readonly rows="3" value={reviewing?source(feedback):original}></textarea></label>
+        <div hidden={!reviewing}>
+          <label class="field">{versions[picked]?.local?'本地草稿':'优化建议'}（可编辑）<textarea id="prompt-optimize-edit" class="input mono" rows="4" maxlength="8192" readonly={busy||stale} oninput={()=>{if(current(revision))status='';}} bind:value={proposal}></textarea></label>
+        </div>
+      </div>
+      {#if reviewing}
+        <details class="optimize-details"><summary>与原稿的差异</summary><div class="detail-pre">
           {#if diff.remove}<div>删去　<del>{diff.remove}</del></div>{/if}{#if diff.add}<div>新增　<ins>{diff.add}</ins></div>{/if}
           {#if !diff.remove&&!diff.add}与原稿相同{/if}
         </div></details>
+      {:else}
+        <label class="field">补充要求（选填，将与原稿一起提交）<textarea class="input" id="prompt-feedback" onkeydown={e=>{if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'&&feedback.trim()){e.preventDefault();void generate();}}} rows="2" maxlength="300" disabled={busy||stale} bind:value={feedback} placeholder="例如：我想自己动手做，请只给思路和验证方法。" title="填写补充要求后，可按 Ctrl + Enter 生成建议（可能计费）"></textarea></label>
+        <div class="intent-models">
+          <div class="field"><span>润色方向</span><div class="optimize-styles" role="group" aria-label="润色方向">
+            {#each styles as item}
+              <button type="button" aria-pressed={style===item} disabled={busy||stale} onclick={()=>style=item}>{item}</button>
+            {/each}
+          </div></div>
+          <label class="field">优化模型<select id="prompt-optimize-model" class="input" aria-label="优化模型" bind:value={model} disabled={busy||stale||!H.state.models.length}>
+            <option value="">{H.state.models.length?'请选择模型':'暂无模型，请先在设置中添加'}</option>
+            {#each H.state.models as m}<option value={m.id}>{m.label&&m.id!==m.label?m.label+' · ':''}{m.id}</option>{/each}
+          </select></label>
+        </div>
+        <details class="optimize-details"><summary>发送内容与可选上下文</summary>
+          <p>提交原稿、补充要求和润色方向。再次生成时会附上上一版的前 800 个字符。附件和私密便笺留在本机。输出上限 2048 tokens。</p>
+          <p>对话模型保持{target==='Auto'?' Auto':destination||'不变'}。优化模型只负责改写文字。</p>
+          {#if reference}
+            <label class="intent-share"><input type="checkbox" bind:checked={share} disabled={busy||stale}/> 附上项目与会话摘要（可编辑）</label>
+            {#if share}<textarea class="input" aria-label="项目与会话摘要" rows="2" maxlength="650" disabled={busy||stale} bind:value={reference}></textarea>{/if}
+          {/if}
+        </details>
+      {/if}
+      <p id="prompt-optimize-usage" class="field-hint">{usage}</p>
       </div>
-      <p id="prompt-optimize-usage" class="field-hint">{usage}</p><p id="prompt-optimize-status" role="status" class="prompt-draft-notice">{status}</p>
-      <div class="modal-actions"><button type="button" class="btn" id="prompt-optimize-cancel" onclick={()=>close()}>取消</button>
-        <button type="button" class="btn" id="prompt-optimize-generate" hidden={suggestion!==null} disabled={stale||busy||!model} onclick={generate}>调用一次模型</button>
-        {#if suggestion!==null}<button type="button" class="btn" id="prompt-refine" disabled={stale||busy||!feedback.trim()} onclick={generate}>再打磨一轮</button>{/if}
-        <button type="button" class="btn primary" id="prompt-optimize-apply"  disabled={stale||busy||suggestion===null||!proposal.trim()||proposal===original} onclick={commit}>应用到草稿</button></div>
+      <p id="prompt-optimize-status" role="status" class="prompt-draft-notice" class:blocked={recover||stale}>{status}</p>
+      <div class="modal-actions optimize-actions">
+        <span class="field-hint">{reviewing?'编辑和应用不调用模型':!H.state.models.length?'请在设置中添加模型':(!model?'请先选择模型 · ':'')+'每次生成可能计费'}{!reviewing&&share?' · 将附上摘要':''}</span>
+        <button type="button" class="btn" id="prompt-optimize-cancel" onclick={()=>close()}>取消</button>
+        {#if !reviewing}
+          {#if picked>=0}<button type="button" class="btn" disabled={busy||stale} onclick={()=>revisit(picked)}>返回对比</button>{/if}
+          {#if recover||!H.state.models.length}<button type="button" id="prompt-local-edit" class="btn primary" disabled={busy||stale} onclick={localEdit}>本地编辑（免费）</button>{/if}
+          {#if H.state.models.length}
+            <button type="button" class="btn" class:primary={!recover} id="prompt-optimize-generate" disabled={stale||busy||!model} onclick={generate}>{picked>=0||recover?'重新生成建议':'生成建议'}</button>
+          {/if}
+        {:else}
+          <button type="button" class="btn" id="prompt-refine" disabled={busy||stale} onclick={adjust}>调整要求</button>
+        {/if}
+        <button type="button" class="btn primary" id="prompt-optimize-apply" hidden={!reviewing} disabled={!reviewing||stale||busy||!proposal.trim()||proposal===original} onclick={commit}>应用到草稿</button>
+      </div>
     {:else if mode==='guidance'}
       <h2 id="project-guidance-title">本项目的授权与学习偏好</h2><p>{project}</p>
       <div aria-live="polite" inert={busy}>

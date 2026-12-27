@@ -6,7 +6,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { redact } from '../security/policy.ts';
 import { fileURLToPath } from 'node:url';
 import { listProjectFolders } from './folders.ts';
-import { listFiles, previewFile, previewHtml, mediaFile, openLocalFile, projectBranch, projectDiff } from './explorer.ts';
+import { listFiles, previewFile, previewHtml, downloadFile, mediaFile, openLocalFile, projectBranch, projectDiff } from './explorer.ts';
 import type { ChatHttp, ChatHttpContext, ChatHttpHelpers } from '../chat/http.ts';
 import { loadMiniApps, miniAppPrefix, type MiniApps } from '../plugins/miniapps.ts';
 
@@ -288,11 +288,14 @@ async function handleRequest(controller: WorkbenchController, chat: ChatHttp | n
     const automationQuery = request.method === 'GET' && /^\/api\/chat\/(?:automation|why\/[a-f0-9]{64})$/.test(target.pathname)
       && target.search.length <= 384;
     const knowledgeQuery = request.method === 'GET' && target.pathname === '/api/chat/knowledge'
-      && /^\?sessionId=[^&=]{1,384}$/u.test(target.search);
+      && /^\?(?:sessionId|projectId)=[^&=]{1,384}$/u.test(target.search);
+    // Only the authenticated project timeline accepts a single keyset cursor.
+    const historyQuery = request.method === 'GET'
+      && /^\/api\/chat\/conversations\/[a-zA-Z0-9_-]{1,128}\/project-history\?before=\d{1,16}$/.test(request.url);
     const layoutQuery = request.method === 'GET' && request.url === '/?view=legacy';
     const usageQuery = request.method === 'GET' && allowsUsageFilters(request.url);
     if (request.url.includes('?') && !layoutQuery && !usageQuery && !learningQuery
-      && !insightsQuery && !automationQuery && !knowledgeQuery) {
+      && !insightsQuery && !automationQuery && !knowledgeQuery && !historyQuery) {
       throw new HttpError(404, 'unknown route');
     }
 
@@ -332,13 +335,29 @@ async function handleRequest(controller: WorkbenchController, chat: ChatHttp | n
       }
       return;
     }
-    const explorer=/^\/api\/explorer\/(list|preview|html|media|open|git|branch)$/.exec(target.pathname);
+    const explorer=/^\/api\/explorer\/(list|preview|html|media|download|open|git|branch)$/.exec(target.pathname);
     if(explorer){
       requireApiAuthorization(request,capability);
       if(method!=='POST')throw new HttpError(405,'method not allowed');
       await requirePostRequest(request,response);
       const args=await readJsonObject(request);
       const op=explorer[1];
+      if(op==='download'){
+        requireBodyKeys(args,['conversation','path']);
+        if(!context)throw new HttpError(404,'chat unavailable');
+        const id=requiredString(args,'conversation'), path=requiredString(args,'path');
+        const bytes=await callController(()=>{
+          const {conversation}=context.engine.getConversation(id);
+          if(conversation.origin&&conversation.origin!=='user')throw new Error('仅可下载本机用户会话的产物');
+          return downloadFile(conversation.project,path,context.settings.get().protectedRoots);
+        }) as Buffer;
+        setSecurityHeaders(response);
+        response.setHeader('Cache-Control','no-store');
+        response.setHeader('Content-Disposition','attachment');
+        response.setHeader('Content-Type','application/octet-stream');
+        response.setHeader('Content-Length',bytes.length);
+        response.end(bytes);return;
+      }
       if(op==='html'){
         requireBodyKeys(args,['conversation','path']);
         if(!context)throw new HttpError(404,'chat unavailable');

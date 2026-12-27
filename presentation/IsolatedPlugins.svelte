@@ -170,7 +170,12 @@
     url='';preview=undefined;
   }
   /** Delay URL retirement until the browser has consumed the authorized blob. */
-  function download(file:Artifact,blob:Blob){
+  async function download(file:Artifact,blob:Blob){
+    const bridge=(window as Window & {harnessDesktop?:{saveArtifact?:(name:string,bytes:ArrayBuffer)=>Promise<boolean>}}).harnessDesktop;
+    if(bridge?.saveArtifact){
+      await bridge.saveArtifact('trutina-'+file.id.replace(/[^\w-]/g,'_')+'.'+file.format,await blob.arrayBuffer());
+      return;
+    }
     const link=URL.createObjectURL(blob),anchor=document.createElement('a');
     downloads.set(link,setTimeout(()=>{URL.revokeObjectURL(link);downloads.delete(link);},1000));
     anchor.href=link;anchor.download='trutina-'+file.id.replace(/[^\w-]/g,'_')+'.'+file.format;
@@ -191,7 +196,7 @@
       const job=snapshot?.jobs.find(j=>j.id===file.jobId);
       if(!job||!works(job).some(a=>a.id===file.id&&a.sha256===file.sha256)||
         blob.size!==file.bytes||blob.size<=0||blob.size>64*1024*1024||blob.type.split(';')[0]!==types[file.format]) throw Error();
-      if(saveOnly){download(file,blob);return;}
+      if(saveOnly){await download(file,blob);return;}
       preview=file;body.scrollTop=0;
       if(file.format==='glb'){
         const [{viewer},data]=await Promise.all([import('./library-viewer.ts'),blob.arrayBuffer(),tick()]);

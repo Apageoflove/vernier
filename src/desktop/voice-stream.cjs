@@ -1,16 +1,16 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {model,validKey,validate}=require('./voice-store.cjs');
+const {validKey,validate,transcriptionUrl,customKey}=require('./voice-store.cjs');
 const errors={
-  key:'请在设置中保存百炼密钥或导入环境变量',
-  auth:'百炼认证失败，请核对密钥和业务空间地域',
-  limit:'百炼限流或账户余额不足，请检查额度后重试',
+  key:'请在语音设置中保存当前服务的密钥',
+  auth:'语音认证失败，请核对密钥和服务地址',
+  limit:'语音服务限流或账户余额不足，请检查额度后重试',
   network:'语音连接中断，请检查网络后重试',
   timeout:'语音服务响应超时，请检查网络后重试',
   silence:'长时间未检测到声音，请检查麦克风输入',
   empty:'没有识别到语音，请靠近麦克风重试',
   quota:'免费额度未校准、已到期或已用尽，已停止上传',
-  config:'百炼拒绝了请求，请核对端点、模型与热词 ID',
+  config:'语音服务未接受请求，请核对协议、转写地址和模型 ID',
   disk:'无法写入本地语音统计，已停止上传'
 };
 function reason(detail){
@@ -37,20 +37,48 @@ function handshake(){
     get status(){return status;}
   };
 }
-function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000}={}){
-  const key=db.credentials();
-  if(!validKey(key))throw Error(errors.key);
+// File-based services consume the same 16 kHz mono PCM as the realtime client.
+// Nothing leaves the process until finish. Keep one bounded recording in memory.
+function wave(frames,bytes){
+  const head=Buffer.alloc(44);
+  head.write('RIFF');head.writeUInt32LE(36+bytes,4);head.write('WAVEfmt ',8);
+  head.writeUInt32LE(16,16);head.writeUInt16LE(1,20);head.writeUInt16LE(1,22);
+  head.writeUInt32LE(16000,24);head.writeUInt32LE(32000,28);
+  head.writeUInt16LE(2,32);head.writeUInt16LE(16,34);
+  head.write('data',36);head.writeUInt32LE(bytes,40);
+  return new Blob([head,...frames],{type:'audio/wav'});
+}
+async function transcript(response){
+  const chunks=[];let bytes=0;
+  for await(const part of response.body){
+    bytes+=part.length;
+    if(bytes>512*1024)throw Error('invalid response');
+    chunks.push(part);
+  }
+  const raw=Buffer.concat(chunks).toString('utf8');
+  const media=response.headers.get('content-type')?.split(';')[0].trim();
+  const value=media==='text/plain'?raw:JSON.parse(raw)?.text;
+  return typeof value==='string'?value.trim():'';
+}
+function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000,send=globalThis.fetch}={}){
   const view=db.snapshot(),opts=validate(view.settings);
+  const key=db.credentials();
+  const batch=opts.protocol==='transcriptions';
+  if(batch ? !(customKey(key)||(!key&&transcriptionUrl(opts.endpoint).local)) : !validKey(key))throw Error(errors.key);
   const expired=()=>opts.expires && clock()>=Date.parse(opts.expires+'T00:00:00+08:00')+86400000;
   const fits=bytes=>!opts.stop||(!expired()&&Math.max(Math.ceil(bytes/32000),1)<=view.remaining);
   if(!probe&&!fits(0))throw Error(errors.quota);
   const id=randomUUID(), started=clock(),row={id,started,keyFingerprint:view.fingerprint,ended:started,bytes:0,official:null,firstMs:null,state:'failed'};
+  row.model=opts.model;
+  const chunks=[],controller=new AbortController();
+  let buffered=0,kickoff;
   const notify=(type,fields={})=>emit({id,type,...fields});
   let socket,phase='connecting',timer,stopping=false,warning=0,stopReason='',lastVoice=started;
   const arm=(ms=wait)=>{clearTimeout(timer);timer=setTimeout(()=>end('timeout'),ms);};
   function end(code=''){
     if(phase==='closed')return;
-    clearTimeout(timer);phase='closed';upgrade.close();
+    clearTimeout(timer);clearTimeout(kickoff);phase='closed';upgrade.close();
+    controller.abort();chunks.length=0;
     try{socket?.close();}catch{}
     // If capture ended without a final receipt, an older sentence cannot account for the tail.
     if(code&&row.official!=null&&row.official<row.bytes/32000)row.official=null;
@@ -64,23 +92,63 @@ function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000}=
     const parameters={format:'pcm',sample_rate:16000};
     for(const k of ['disfluency_removal_enabled','punctuation_prediction_enabled','semantic_punctuation_enabled','inverse_text_normalization_enabled','heartbeat'])parameters[k]=opts[k];
     if(opts.vocabulary)parameters.vocabulary_id=opts.vocabulary;
-    const payload=action==='run-task'?{task_group:'audio',task:'asr',function:'recognition',model,parameters,input:{}}:{input:{}};
+    const payload=action==='run-task'?{task_group:'audio',task:'asr',function:'recognition',model:opts.model,parameters,input:{}}:{input:{}};
     socket.send(JSON.stringify({header:{action,task_id:id,streaming:'duplex'},payload}));
+  }
+  async function upload(){
+    if(phase==='closed')return;
+    if(!probe && !buffered){end('empty');return;}
+    if(!probe && !fits(buffered)){end('quota');return;}
+    const headers={};
+    if(key)headers.Authorization='Bearer '+key;
+    const request={method:probe?'OPTIONS':'POST',headers,signal:controller.signal,redirect:'error'};
+    if(!probe){
+      const form=new FormData();
+      form.append('model',opts.model);
+      form.append('file',wave(chunks,buffered),'speech.wav');
+      request.body=form;chunks.length=0;
+      // Count the attempted upload conservatively, never count locally discarded frames.
+      try{db.record({...row,bytes:buffered,ended:clock(),state:'interrupted'});}
+      catch{end('disk');return;}
+      row.bytes=buffered;
+    }
+    arm(probe?wait:Math.max(wait,60000));
+    try{
+      const response=await send(opts.endpoint,request);
+      if(phase==='closed')return;
+      if(!response.ok){
+        await response.body?.cancel().catch(()=>{});
+        end(response.status===402?'limit':[400,404,405,413,415,422].includes(response.status)?'config':reason(String(response.status)));return;
+      }
+      if(probe){await response.body?.cancel().catch(()=>{});end();return;}
+      const text=await transcript(response);
+      if(phase==='closed')return;
+      if(!text){end('empty');return;}
+      row.firstMs=clock()-started;
+      notify('final',{text});
+      end(stopReason);
+    }catch(err){end(err instanceof SyntaxError?'config':reason(String(err?.message)));}
   }
   function finish(code=''){
     if(phase==='closed'||phase==='finishing')return;
     stopping=true;stopReason=code;
     if(phase!=='recording')return;
     phase='finishing';notify('finishing');arm();
+    if(batch){void upload();return;}
     try{control('finish-task');}catch{end('network');}
   }
   function pcm(frame){
     if(probe||phase!=='recording'||!(frame instanceof Uint8Array)||frame.byteLength>3200||!frame.byteLength||frame.byteLength%2)return;
-    const bytes=row.bytes+frame.byteLength;
+    const bytes=(batch?buffered:row.bytes)+frame.byteLength;
     if(!fits(bytes)){finish('quota');return;}
-    if(socket.bufferedAmount>64000){end('network');return;}
-    try{socket.send(frame);}catch{end('network');return;}
-    row.bytes=bytes;
+    if(batch){
+      if(bytes>16*1024*1024){finish();return;}
+      chunks.push(Buffer.from(frame));buffered=bytes;arm(22000);
+    }else{
+      if(socket.bufferedAmount>64000){end('network');return;}
+      try{socket.send(frame);}catch{end('network');return;}
+      row.bytes=bytes;
+    }
     const samples=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
     for(let i=0;i<frame.length;i+=2)if(Math.abs(samples.getInt16(i,true))>160){lastVoice=clock();break;}
     if(clock()-lastVoice>=15000){finish('silence');return;}
@@ -89,7 +157,7 @@ function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000}=
     if(level>warning){warning=level;notify('warn',{message:'本地额度已使用 '+level+'%'});}
     // One conservative checkpoint per started second also covers unexpected application exit.
     try{
-      if(Math.ceil(bytes/32000)!==Math.ceil((bytes-frame.length)/32000))
+      if(!batch&&Math.ceil(bytes/32000)!==Math.ceil((bytes-frame.length)/32000))
         db.record({...row,bytes:Math.ceil(bytes/32000)*32000,ended:clock(),state:'interrupted'});
     }catch{end('disk');return;}
     if(!fits(bytes+2))finish('quota');
@@ -134,6 +202,17 @@ function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000}=
     notify(s.sentence_end?'final':'partial',{text:s.text});
   }
   arm();
+  const task={id,pcm,finish:()=>finish(),cancel:()=>end('cancel'),get active(){return phase!=='closed';}};
+  if(batch){
+    // Let the IPC caller receive the task id before emitting ready or a local probe result.
+    kickoff=setTimeout(()=>{
+      if(phase!=='connecting')return;
+      if(probe){phase='finishing';void upload();return;}
+      phase='recording';arm(22000);
+      if(stopping)finish(stopReason);else notify('ready');
+    },0);
+    return task;
+  }
   try{
     socket=upgrade.connect(Socket,opts.endpoint,key);
     socket.onopen=()=>{upgrade.close();if(phase==='connecting'){phase='starting';try{control('run-task');}catch{end('network');}}};
@@ -141,6 +220,6 @@ function start(db,emit,{probe=false,Socket=WebSocket,clock=Date.now,wait=10000}=
     socket.onerror=e=>end(reason([upgrade.status,e.message,e.error?.message,e.error?.cause?.message].join(' ')));
     socket.onclose=e=>end(reason(upgrade.status+' '+e.code+' '+e.reason));
   }catch{end('network');}
-  return {id,pcm,finish:()=>finish(),cancel:()=>end('cancel'),get active(){return phase!=='closed';}};
+  return task;
 }
 module.exports={start,errors,reason};

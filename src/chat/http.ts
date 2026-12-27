@@ -293,6 +293,7 @@ export function createChatHttp(ctx: ChatHttpContext, options: { pingMs?: number 
       const action = pathname.slice('/api/chat/plugins/'.length);
       const id = String(input.id ?? '');
       const result = await h.call(async () => {
+        if (action === 'weekly') return plugins.weekly(input);
         if (action.startsWith('panel-')) return plugins.panel(id,action,input);
         if (action === 'inspect') return plugins.inspect(String(input.path));
         if (action === 'import') return plugins.import(String(input.path), String(input.hash), input.trust === true);
@@ -890,10 +891,18 @@ export function createChatHttp(ctx: ChatHttpContext, options: { pingMs?: number 
       return true;
     }
 
-    const conversation = /^\/api\/chat\/conversations\/([^/]+)(?:\/(export-text|update|delete|send|abort|undo|restore-file|compact|continue|html-preview|project-guidance|revoke-session-grants|steer-queue|steer-withdraw|steer-edit|steer-reorder))?$/.exec(pathname);
+    const conversation = /^\/api\/chat\/conversations\/([^/]+)(?:\/(project-history|export-text|update|delete|send|abort|undo|restore-file|compact|continue|html-preview|project-guidance|revoke-session-grants|steer-queue|steer-withdraw|steer-edit|steer-reorder))?$/.exec(pathname);
     if (!conversation) return false;
     const id = segment(conversation[1] ?? '');
     const action = conversation[2];
+    if (action === 'project-history') {
+      get();
+      if (!ctx.engine.projectHistory) fail('项目历史不可用');
+      const cursor = Number(new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('before'));
+      if (!Number.isSafeInteger(cursor) || cursor < 0) fail('无效的历史位置');
+      await h.send(await h.call(() => ctx.engine.projectHistory!(id,cursor)));
+      return true;
+    }
     if (action === 'export-text') {
       get();
       if (!ctx.engine.exportTranscript) fail('会话导出不可用');
@@ -1326,7 +1335,7 @@ function sendInput(body: Body): Parameters<ChatEngine['send']>[1] {
 
 /** Validate a partial settings object, merging nested sections with the current values. */
 function settingsPatch(body: Body, current: ChatSettings): Partial<ChatSettings> {
-  only(body, ['defaultModelId', 'permission', 'thinking', 'theme', 'fontSize', 'sendKey', 'shell', 'commandAllowlist', 'protectedRoots', 'subagents', 'learning', 'compaction', 'engine', 'cron', 'bot', 'media', 'steer', 'composer', 'features']);
+  only(body, ['defaultModelId', 'permission', 'thinking', 'theme', 'language', 'fontSize', 'sendKey', 'shell', 'commandAllowlist', 'protectedRoots', 'subagents', 'learning', 'compaction', 'engine', 'cron', 'bot', 'media', 'steer', 'composer', 'features']);
   const patch: Partial<ChatSettings> = {};
   if (body.features !== undefined) {
     const f = obj(body.features, 'features');
@@ -1353,6 +1362,7 @@ function settingsPatch(body: Body, current: ChatSettings): Partial<ChatSettings>
   if (body.defaultModelId !== undefined) patch.defaultModelId = strOrNull(body.defaultModelId, 'defaultModelId', 300);
   if (body.permission !== undefined) patch.permission = oneOf(body.permission, 'permission', permissions);
   if (body.thinking !== undefined) patch.thinking = oneOf(body.thinking, 'thinking', thinkingLevels);
+  if (body.language !== undefined) patch.language = oneOf(body.language, 'language', ['zh-CN','en'] as const);
   if (body.theme !== undefined) patch.theme = oneOf(body.theme, 'theme', ['system', 'light', 'dark'] as const);
   if (body.fontSize !== undefined) patch.fontSize = int(body.fontSize, 'fontSize', 10, 32);
   if (body.sendKey !== undefined) patch.sendKey = oneOf(body.sendKey, 'sendKey', ['enter', 'ctrl-enter'] as const);

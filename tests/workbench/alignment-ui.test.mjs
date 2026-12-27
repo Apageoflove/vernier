@@ -249,11 +249,12 @@ test('13 · Knowledge imports, previews, downloads and replaces the selected lib
 async function optimizer(page) {
   await page.getByRole('button', { name: '优化草稿', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '优化草稿' });
-  const generate = dialog.getByRole('button', { name: '调用一次模型' });
+  const generate = dialog.getByRole('button', { name: '生成建议', exact:true });
   assert.ok(await generate.isDisabled());
-  await dialog.getByLabel('独立优化模型').selectOption(modelId);
+  await dialog.getByRole('combobox',{name:'优化模型'}).click();
+  await dialog.getByRole('option',{name:new RegExp(modelId)}).click();
   const apply = dialog.getByRole('button', { name: '应用到草稿' });
-  assert.ok(await apply.isDisabled());
+  assert.equal(await apply.count(), 0);
   return { dialog, generate, apply };
 }
 

@@ -17,7 +17,7 @@
     {/each}
   </div>
   <div class="voice-line"><span>{view.settings.monthly?view.period+' 月度额度':'本地免费额度'}</span><strong>{view.expired?'已过期':view.settings.limit?'剩余 '+duration(view.remaining):view.settings.stop?'待校准':'按量计费'}</strong></div>
-  {#if Number.isFinite(view.estimatedCny)}<div class="voice-line"><span>超额 {duration(view.billable)}</span><strong>预计 ¥{view.estimatedCny.toFixed(5)}</strong></div>{/if}
+  {#if view.estimatedCny!=null&&Number.isFinite(view.estimatedCny)}<div class="voice-line"><span>超额 {duration(view.billable)}</span><strong>预计 ¥{view.estimatedCny.toFixed(5)}</strong></div>{/if}
   <progress max="100" value={view.expired?100:percent} aria-label="免费额度用量"></progress>
   <small>{view.total.estimated?'含 '+view.total.estimated+' 次估算':'回执优先'} · {view.settings.stop?'触顶停用':'允许超额'} · {percent.toFixed(1)}%</small>
 </div>

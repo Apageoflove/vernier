@@ -1,7 +1,7 @@
-// Score recorded runner evidence only. The six offline probes belong to the explicit CLI.
+// Score recorded runner evidence only. The offline probes belong to the explicit CLI.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { scoreMutation } from '../../scripts/verify-core-mutations.mjs';
+import { assertionLine, scoreMutation } from '../../scripts/verify-core-mutations.mjs';
 
 const target = { name: 'pending approval', line: 72, expected: 'queue', actual: 'steer', operator: 'strictEqual' };
 const pass = { name: target.name, inFile: true, status: 'pass' };
@@ -49,4 +49,17 @@ test('syntax, environment, timeout and unrelated assertions cannot masquerade as
     { line: 73 }, { operator: 'notStrictEqual' }, { expected: 'reject' }, { actual: 'answer' }, { line: null },
   ]) assert.notEqual(scoreMutation(target, baseline, { ...variant, results: [{ ...fail, ...patch }] }),
     'killed', JSON.stringify(patch));
+});
+
+test('a moved assertion stays pinned, ambiguous anchors and changed tests are invalid', () => {
+  const code = 'heading\r\n  retry()\r\n  check()\r\nother()\r\n  check()';
+  assert.equal(assertionLine(code, 'retry()\ncheck()'), 3);
+  assert.equal(assertionLine('\n\n'+code, 'retry()\ncheck()'), 5);
+  for (const key of ['check()', 'absent()', '', ' ', 'heading\ncheck()']) {
+    assert.equal(assertionLine(code, key), null);
+  }
+  for (const line of [0, null, -1, 1.5]) {
+    assert.equal(scoreMutation({...target,line},baseline,variant),'invalid-baseline');
+  }
+  assert.equal(scoreMutation({...target,testHash:'0'.repeat(64)},baseline,variant),'invalid-baseline');
 });

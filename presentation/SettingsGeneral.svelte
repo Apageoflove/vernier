@@ -8,7 +8,21 @@
   import {generalDiff,conflict,type Patch} from './settings-state.ts';
   let {H,settings,save,flash,refresh}:Page&{refresh?:()=>void}=$props();
   let st=$derived(settings),status=$state(''),failed=$state(false),loading=$state(false);
-  let size=$derived(st.fontSize??14);
+  const sizes = [[12,'小号'],[14,'标准'],[15,'大号'],[16,'特大']] as const;
+  let preview=$state<number>(),size=$derived(preview??st.fontSize??14),write=0;
+  // Only the released slider value is persisted. Undo an interrupted drag on close.
+  $effect(()=>()=>{if(preview!==undefined)H.applyAppearance();});
+  function previewSize(value:number){
+    preview=value;
+    document.documentElement.style.setProperty('--ui-font-size',value+'px');
+  }
+  async function setSize(value:number){
+    const id=++write;
+    previewSize(value);
+    await commit({fontSize:value});
+    if(id===write)preview=undefined;
+    else if(preview!==undefined)previewSize(preview);
+  }
   const uid=$props.id();
   const flags=[
     ['对话与运行',[
@@ -70,12 +84,12 @@
   }
 </script>
 {#snippet choice(label:string,options:string[][],current:string,patch:(value:string)=>Patch,hint='')}
-  <div class="field"><span class="field-label">{label}</span>
+  <div class="field" class:theme-options={label==='主题'}><span class="field-label">{label}</span>
     <div class="seg" role="radiogroup" aria-label={label}>
       {#each options as [value,text]}
         <button type="button" role="radio"
           data-palette={label==='主题'?(value==='dark'?'Obsidian':value==='light'?'Platinum':undefined):undefined}
-          aria-checked={current===value} class:on={current===value} onclick={()=>commit(patch(value))}>{text}</button>
+          aria-checked={current===value} class:on={current===value} onclick={()=>commit(patch(value))}>{#if label==='主题'}<span aria-hidden="true" class="theme-swatch" data-theme-choice={value}></span>{/if}{text}</button>
       {/each}
     </div>
     {#if hint}<div class="field-hint">{hint}</div>{/if}
@@ -89,23 +103,52 @@
   </div>
 {/snippet}
 <div class="set-head"><div><h2>通用</h2><p class="set-desc">外观和输入习惯。</p></div></div>
-<div class="row"><p class="field-hint" role="status">{status}</p>
+<div class="row" hidden={!status&&!failed}><p class="field-hint" role="status">{status}</p>
   <button class="btn" type="button" hidden={!failed} disabled={loading} onclick={reload}>重新读取</button></div>
-<section class="set-card"><h3>外观</h3>
+<section class="set-card appearance"><h3>外观</h3>
+  {@render choice('主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],st.theme||'system',theme=>({theme}))}
+  {@render choice('界面语言',[['zh-CN','简体中文'],['en','English']],st.language||'zh-CN',language=>({language}),'立即生效。不会翻译你的消息、文件或模型回复。')}
+  <div class="field type-control" data-anchor="font">
+    <div class="type-heading">
+      <label class="field-label" for={uid+'font'}>字体大小</label>
+      <button class="link-btn" type="button" disabled={size===14} onclick={()=>setSize(14)}>恢复默认字号</button>
+    </div>
+    <div class="type-presets" role="group" aria-label="常用字号">
+      {#each sizes as [value,label]}
+        <button type="button" data-size={value} aria-pressed={size===value} onclick={()=>setSize(value)}>
+          <span>{label}</span> <span>{value}</span>
+        </button>
+      {/each}
+    </div>
+    <div class="range-row">
+      <button class="btn" type="button" disabled={size<=11} aria-label="减小字号" onclick={()=>setSize(size-1)}>−</button>
+      <input type="range" id={uid+'font'} aria-label="界面字号" aria-valuetext={size+' px'} min="11" max="20" step="1" class="range" value={size}
+        oninput={e=>previewSize(e.currentTarget.valueAsNumber)} onchange={e=>setSize(e.currentTarget.valueAsNumber)}/>
+      <button class="btn" type="button" disabled={size>=20} aria-label="增大字号" onclick={()=>setSize(size+1)}>+</button>
+      <select data-native class="type-exact" aria-label="选择字号" value={size} onchange={e=>setSize(Number(e.currentTarget.value))}>
+        {#each Array.from({length:10},(_,i)=>i+11) as n}
+          <option value={n}>{n} px</option>
+        {/each}
+      </select>
+    </div>
+    <div class="type-sample" aria-label="字号预览">
+      <span><span>对话正文</span> · {size} px</span>
+      <span>Bot · {Math.max(11,size-1)} px</span>
+      <span class="type-code"><span>代码</span> · {Math.max(11,size-2)} px</span>
+    </div>
+    <div class="type-reading">
+      <span>调整到你觉得舒适的大小，松开滑块后自动保存。</span>
+      <code>const fontSize = {size};</code>
+    </div>
+  </div>
   <div class="field"><span class="field-label">工作台视图</span>
     <button type="button" class="btn" onclick={switchView}>{document.documentElement.dataset.presentation?'切换到经典视图':'切换到新版视图'}</button></div>
-  {@render choice('主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],st.theme||'system',theme=>({theme}))}
   <div class="field">
     <label class="field-label" for={uid+'field'}>主页动态背景</label>
     <select class="input" id={uid+'field'} bind:value={field} onchange={e=>setField(e.currentTarget.value)}>
       {#each fields as [key,label]}<option value={key}>{label}</option>{/each}
     </select>
   </div>
-  <div class="field"><label class="field-label" for={uid+'font'}>界面字号</label>
-    <div class="range-row"><span class="muted">11</span><input type="range" id={uid+'font'} aria-label="界面字号" min="11" max="20" step="1" class="range" value={size}
-      oninput={e=>{size=e.currentTarget.valueAsNumber;document.documentElement.style.setProperty('--ui-font-size',size+'px');}}
-      onchange={async e=>{if(!await commit({fontSize:e.currentTarget.valueAsNumber}))size=st.fontSize??14;}}/>
-      <span class="muted">20</span><span class="range-value">{size}px</span></div></div>
 </section>
 <section class="set-card"><h3>输入</h3>
   {@render choice('发送方式',[['enter','Enter 发送，Shift+Enter 换行'],['ctrl-enter','Ctrl+Enter 发送，Enter 换行']],st.sendKey||'enter',sendKey=>({sendKey}))}

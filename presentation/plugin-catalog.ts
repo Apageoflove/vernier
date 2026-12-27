@@ -1,4 +1,5 @@
 // Typed marketplace transport, searchable metadata and connection editors. Configuration always stays in the current form.
+import type {WeekTask,WeekRequest} from './local-tools.ts';
 type Metadata={id:string;title:string;source:string;description?:string;detail?:string;author?:string;category?:string;
   exampleQueries?:string[];toolNames?:string[];installed?:boolean};
 export type Field={key:string;label:string;secret?:boolean};
@@ -17,6 +18,7 @@ export type PluginHost={
   composer?:{dismissPopups?():void};layout?:{closeNarrowLeft?():void};
   api:{
     plugins():Promise<Plugin[]>;miniApps():Promise<MiniApp[]>;
+    plugin(name:'weekly',payload:WeekRequest):Promise<WeekTask[]>;
     plugin(name:Change,payload:Mutation):Promise<Plugin[]>;
     plugin(name:'test',payload:{id:string}):Promise<Tools>;
     plugin(name:'inspect',payload:{path:string}):Promise<Inspection>;

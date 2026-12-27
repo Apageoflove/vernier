@@ -2,7 +2,8 @@
 export type RelayInfo={modelId?:string|null;ids:string[];successors:string[];
   total:number;images:number;risky:boolean;pinned:boolean};
 export type RewindInfo={
-  files:{via:string;path:string}[];
+  turnIds?:string[];
+  files:{via:string;path:string;turnId?:string;before?:string|null;after?:string|null;edits?:import('./chat-model.ts').Change[]}[];
   omissions:{path?:string;reason:string;blocking?:boolean}[];
   conflicts:string[];
   pending?:{checkpoint:string}|null;

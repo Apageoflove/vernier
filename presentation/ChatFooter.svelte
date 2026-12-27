@@ -1,11 +1,11 @@
 <!-- Render recorded delivery evidence, usage and scoped actions separately from the answer stream. -->
 <script lang="ts">
   import {external,type Host} from './chat-host.ts';
-  import {deliveryLabel,changedPaths,turnText,verificationLabels,type Turn} from './chat-model.ts';
+  import {countPatch,deliveryLabel,changedPaths,turnText,verificationLabels,type Turn} from './chat-model.ts';
   import ChatClock from './ChatClock.svelte';
   import ChatCopy from './ChatCopy.svelte';
   import ChatIcon from './ChatIcon.svelte';
-  let {H,turn,locked,receipt,source}:{H:Host;turn:Turn;locked:boolean;receipt:boolean;source?:Turn}=$props();
+  let {H,turn,locked,receipt,source,answer}:{answer?:string;H:Host;turn:Turn;locked:boolean;receipt:boolean;source?:Turn}=$props();
   const states={running:'',done:'',aborted:'已停止',error:'运行出错',incomplete:'运行中断'};
   let bot=$derived(/^(assistant|bot:)/.test(H.state.convs.get(turn.conversationId)?.origin??''));
   let denied=$derived(turn.blocks.findLast(b=>b.kind==='tool'&&b.status==='denied'));
@@ -22,6 +22,11 @@
   let v=$derived(turn.verification),checks=$derived(v?.checks??[]),label=$derived(verificationLabels[v?.state??'']);
   let results=$derived(checks.map(c=>'退出码 '+(c.exitCode??'未知')+' · '+c.command).join('\n'));
   let files=$derived(changedPaths(turn)),restored=$derived(turn.undone?0:changedPaths(turn,true));
+  let edits=$derived(turn.blocks.flatMap(b=>b.kind==='change'&&!b.change.reverted?[b]:[]));
+  let delta=$derived(edits.reduce((total,b)=>{
+    const n=countPatch(b.change);
+    return {add:total.add+n.add,del:total.del+n.del,partial:total.partial||!!(b.change.truncated||b.change.patchTruncated||b.change.previewState)};
+  },{add:0,del:0,partial:false}));
   let canContinue=$derived(!locked&&!turn.undone&&!!states[turn.status]&&H.actions.isLastTurn?.(source??turn));
   let ms=$derived(H.fmt.span(turn.startedAt,turn.endedAt)),usage=$derived(turn.usage);
   let facts=$derived([paused?'已暂停':states[turn.status],turn.outcome==='unconfirmed'&&'结果待确认',
@@ -35,6 +40,17 @@
     <span class="working-text">工作中</span><ChatClock {H} kind="working" start={turn.startedAt} live/>
   </div>
 {:else}
+  {#if !turn.undone&&edits.length}
+    <div class="change-receipt">
+      <button type="button" class="review-link" onclick={()=>H.panels.showChange(turn.id,edits[0].id)}>
+        <ChatIcon {H} name="file"/><span>已更改 {new Set(edits.map(b=>b.change.path)).size} 个文件</span>
+        {#if delta.add||delta.del}<span class="line-add">+{delta.add}</span><span class="line-del">−{delta.del}</span>{/if}
+        {#if delta.partial}<small>部分记录</small>{/if}
+      </button>
+      <button type="button" class="review-link" onclick={()=>H.panels.showChange(turn.id,edits[0].id)}>审查</button>
+      <button type="button" class="review-link foot-undo" disabled={locked||turn.checkpointRetired} title={turn.checkpointRetired?'检查点已清理':'预览本轮及之后的变更'} aria-label="撤销本轮改动" onclick={()=>H.actions.undo(source??turn)}><ChatIcon {H} name="undo"/>撤销</button>
+    </div>
+  {/if}
   <div class="turn-foot">
     {#if turn.assessment&&!turn.undone}
       <span class="foot-flag delivery-state" title={turn.assessment.reasons.join('\n')}>{deliveryLabel(turn.assessment)}</span>
@@ -81,11 +97,8 @@
       <button type="button" class="btn xs" onclick={askAndContinue}>切换为手动确认并继续</button>
     {/if}
       <button type="button" class="link-btn" onclick={()=>H.sessionMemory.openInjections(turn.id)}>本轮注入</button>
-      <ChatCopy {H} getText={()=>turnText(turn)} label="复制回答"/>
+      <ChatCopy {H} getText={()=>answer??turnText(turn)} label="复制回答"/>
       {#if !locked}<button type="button" class="icon-btn xs" title="重新生成，作为新一轮执行" aria-label="重新生成" onclick={()=>H.actions.retry(turn)}><ChatIcon {H} name="retry"/></button>{/if}
-      {#if !turn.undone&&turn.blocks.some(b=>b.kind==='change')}
-        <button type="button" class="icon-btn xs foot-undo" disabled={turn.checkpointRetired} title={turn.checkpointRetired?'检查点已清理':'撤销本轮改动'} aria-label="撤销本轮改动" onclick={()=>H.actions.undo(turn)}><ChatIcon {H} name="undo"/></button>
-      {/if}
       {#if canContinue}
         <span class="resume-actions"><button class="btn xs foot-continue" type="button" title="从中断处继续，不重复发送消息" onclick={()=>H.actions.continueTurn(source??turn)}><ChatIcon {H} name="retry"/>{turn.status==='incomplete'?'继续补齐':'继续'}</button>
           {#if H.state.models?.some(m=>m.id!==turn.modelId)}<button type="button" class="btn xs" onclick={()=>H.actions.continueTurn(source??turn,true)}>使用备用模型</button>{/if}

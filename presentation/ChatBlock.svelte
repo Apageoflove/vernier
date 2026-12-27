@@ -12,7 +12,7 @@
   import ChatParts from './ChatParts.svelte';
   import ChatResearch from './ChatResearch.svelte';
   import ChatMedia from './ChatMedia.svelte';
-  let {H,b,ctx,features={},refresh}:{H:Host;b:Block;ctx:Context;features?:Features;refresh?:()=>void}=$props();
+  let {H,b,ctx,features={},refresh,final=false}:{final?:boolean;H:Host;b:Block;ctx:Context;features?:Features;refresh?:()=>void}=$props();
   let direct=$derived(b.kind==='question'&&!!(b.learning||features.clarifyButtons)&&!!b.questionId&&!!ctx.turnId&&!!ctx.conversationId);
   let pending=$derived(direct&&b.kind==='question'&&H.questionAnswerPending(ctx,b.questionId));
   /** Mirror pending state without replacing the focused choice. */
@@ -37,7 +37,7 @@
   function showChange(){if(!ctx.conversationId||ctx.conversationId===H.state.currentId) H.panels.showChange(ctx.turnId,b.id);}
 </script>
 {#if b.kind==='text'}
-  <div class="blk text" data-block-id={b.id}><ChatMarkdown {H} text={b.text} streaming={ctx.running===true}/></div>
+  <div class="blk text" class:turn-answer={final} data-block-id={b.id}><ChatMarkdown {H} text={b.text} streaming={ctx.running===true}/></div>
 {:else if b.kind==='tool'||b.kind==='thinking'||b.kind==='approval'||b.kind==='question'}
   <ChatAction {H} {b} {ctx} {direct} {pending} {refresh}/>
 {:else if b.kind==='change'}

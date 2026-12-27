@@ -4,6 +4,18 @@ import assert from 'node:assert/strict';
 import { editorQueue, generalDiff, codingConversation, policyBody, writerPaths } from '../../presentation/settings-state.ts';
 import { collectModels,templatesFor,providerDraft,providerPayload,mergeRows } from '../../presentation/settings-provider.ts';
 
+test('only checked user choices survive refresh, discovery and copies cannot grant automatic billing',()=>{
+  const form=providerDraft();
+  form.models=mergeRows([],[{id:'lab/a',selected:true,autoBilling:'metered'}]);
+  assert.equal(providerPayload(form).models[0].autoBilling,undefined);
+  form.models[0].autoBilling='plan';
+  form.models=mergeRows(form.models,[{id:'lab/a',autoBilling:'free'}]);
+  assert.equal(providerPayload(form).models[0].autoBilling,'plan');
+  assert.equal(providerDraft({...providerPayload(form),id:'one'},true).models[0].autoBilling,undefined);
+  form.models[0].selected=false;
+  assert.deepEqual(providerPayload(form).models,[]);
+  assert.equal(collectModels(form.models,false)[0].autoBilling,undefined);
+});
 test('provider drafts retain manual metadata and explicit deselection, without copying private fields',()=>{
   const source={id:'acme',name:'厂商',api:'openai-completions',template:'custom',enabled:true,baseUrl:'https://host.invalid',
     headers:{'X-Demo':'unit'},models:[{id:'row',reasoning:true,reasoningSubset:['low'],reasoningOffMode:'omit',contextWindow:9000,sources:{contextWindow:'user' as const}}]};

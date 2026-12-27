@@ -4,6 +4,7 @@ const {join} = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const model = 'paraformer-realtime-v2';
 const defaults = {
+  protocol:'dashscope', model,
   endpoint:'wss://dashscope.aliyuncs.com/api-ws/v1/inference', vocabulary:'',
   disfluency_removal_enabled:true, punctuation_prediction_enabled:true,
   semantic_punctuation_enabled:true, inverse_text_normalization_enabled:true, heartbeat:true,
@@ -21,6 +22,17 @@ function endpoint(url) {
   // A custom host must still be an Alibaba inference endpoint. Never forward credentials to arbitrary URLs.
   return /^wss:\/\/(?:dashscope(?:-intl|-us)?\.aliyuncs\.com|[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com)\/api-ws\/v1\/inference$/.test(url);
 }
+// Custom ASR credentials never fall back to the desktop's DashScope secret.
+function transcriptionUrl(value){
+  if(typeof value!=='string'||value.length>2048||!/^https?:\/\/[^\\\s?#@]+$/i.test(value))throw Error('请填写完整的语音转写地址，不含凭据、查询或片段');
+  let url;
+  try{url=new URL(value);}catch{throw Error('语音转写地址格式错误');}
+  const local=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
+  if(url.username||url.password||url.pathname==='/'||(!local&&url.protocol!=='https:'))
+    throw Error('远程语音转写地址须用 HTTPS，本机回环地址可用 HTTP');
+  return {url:url.href,local};
+}
+const customKey=value=>typeof value==='string'&&/^[\x21-\x7e]{1,2048}$/.test(value);
 function validate(opts){
   if(!opts || typeof opts!=='object') throw Error('设置格式无效');
   const values={...defaults,...quota};
@@ -31,7 +43,9 @@ function validate(opts){
        (typeof x==='string'&&(x.length>16384||/sk-[\w.-]{10,}/i.test(x))))throw Error('请核对语音设置，密钥只能填在密钥栏');
     values[k]=x;
   }
-  if(!endpoint(values.endpoint)||!/^[a-zA-Z0-9_-]{0,160}$/.test(values.vocabulary))throw Error('请使用百炼官方 WSS 推理端点和有效热词 ID');
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,199}$/.test(values.model))throw Error('请填写有效的语音识别模型 ID');
+  if(values.protocol==='transcriptions')values.endpoint=transcriptionUrl(values.endpoint).url;
+  else if(values.protocol!=='dashscope'||!endpoint(values.endpoint)||!/^[a-zA-Z0-9_-]{0,160}$/.test(values.vocabulary))throw Error('请使用百炼官方 WSS 推理端点和有效热词 ID');
   if(!/^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?[A-Z0-9]$/.test(values.shortcut)||!/(?:Alt|Ctrl)\+/.test(values.shortcut)||
       /^Ctrl\+[ACVXZY]$/.test(values.shortcut))throw Error('请使用 Alt+字母 或 Ctrl+Shift+字母，避开编辑快捷键');
   if(values.expires&&(!/^\d{4}-\d\d-\d\d$/.test(values.expires)||!Number.isFinite(Date.parse(values.expires))||
@@ -48,16 +62,26 @@ function store(root, safe, envKey, clock=Date.now) {
     'CREATE INDEX IF NOT EXISTS voice_by_key ON calls(keyFingerprint,model,started)');
   const pref=name=>db.prepare('SELECT value FROM pref WHERE name=?').get(name)?.value;
   const set=(name,value)=>db.prepare('INSERT OR REPLACE INTO pref VALUES (?,?)').run(name,value);
-  const credentials=()=>{
-    const encrypted=pref('encrypted');
-    if(!encrypted)return envKey||'';
+  const profile=()=>validate(JSON.parse(pref('settings')||'{}'));
+  // Preserve the original DPAPI slot and usage history for existing real-time users.
+  const slot=opts=>opts.protocol==='dashscope'?'encrypted':
+    'voice-key:'+createHash('sha256').update(opts.endpoint).digest('hex');
+  const credentials=(opts=profile())=>{
+    const encrypted=pref(slot(opts));
+    if(!encrypted)return opts.protocol==='dashscope'?envKey||'':'';
     try{return safe.decryptString(Buffer.from(encrypted,'base64'));}
     catch{throw Error('无法解密，请用当前 Windows 账户重新保存密钥');}
   };
-  const scope=()=>[fingerprint(credentials()),model];
+  const scope=(opts=profile(),key=credentials(opts))=>[
+    fingerprint(opts.protocol==='dashscope'?key:JSON.stringify([opts.protocol,opts.endpoint,key])),opts.model
+  ];
   // Bailian renews at midnight in Beijing, even on a machine in another time zone.
   const period=()=>new Date(clock()+28800000).toISOString().slice(0,7);
-  const settings=()=>({...defaults,...JSON.parse(pref('settings')||'{}'),...quota,...JSON.parse(pref(scope().join(':'))||'{}')});
+  const settings=()=>{
+    const opts=profile();
+    const rates=JSON.parse(pref(scope(opts).join(':'))||'{}');
+    return {...opts,...quota,...(opts.protocol==='transcriptions'?{price:0}:{}),...rates};
+  };
   const group=(since=0)=>{
     const row=db.prepare("SELECT count(*) calls, coalesce(sum(bytes),0) bytes, coalesce(sum(coalesce(official,bytes/32000.0)),0) seconds, count(*)-count(official) estimated, count(*) filter(where state='ok') successes,count(*) filter(where state='timeout') timeouts,count(*) filter(where state='failed') failures FROM calls WHERE keyFingerprint=? AND model=? AND started>=?").get(...scope(),since);
     return row;
@@ -72,29 +96,47 @@ function store(root, safe, envKey, clock=Date.now) {
     const used=(opts.monthly?month:total).seconds+opts.offset;
     const billable=Math.max(0,used-opts.limit);
     const expired=!!opts.expires && clock()>=new Date(opts.expires+'T00:00:00+08:00').getTime()+86400000;
-    return {model,settings:opts,mask:key?(key.startsWith('sk-ws-')?'sk-ws-':'sk-')+'••••'+key.slice(-4):'未配置',
-      source:pref('encrypted')?'DPAPI':key?'环境变量':'未配置',canImport:validKey(envKey),fingerprint:key?fingerprint(key):'',
+    const custom=opts.protocol==='transcriptions';
+    return {model:opts.model,settings:opts,mask:key?'••••'+(key.length>8?key.slice(-4):''):custom&&transcriptionUrl(opts.endpoint).local?'本机无密钥':'未配置',
+      source:pref(slot(opts))?'DPAPI':key?'环境变量':'未配置',canImport:!custom&&validKey(envKey),fingerprint:key||custom?scope(opts,key)[0]:'',
       today:group(+today),week:group(new Date(today.getFullYear(),today.getMonth(),today.getDate()-6).getTime()),
-      month,total,used,expired,billable,estimatedCny:billable*opts.price,period:period(),
+      month,total,used,expired,billable,estimatedCny:custom&&!opts.price?null:billable*opts.price,period:period(),
       remaining:expired?0:Math.max(0,opts.limit-used),recent:rows(20)};
   };
   const save=(raw,mode,key)=>{
-    const opts=validate(raw), next=mode==='import'?envKey:mode==='save'?key:'';
-    if(mode==='import'||mode==='save'){
-      if(!validKey(next))throw Error('请检查百炼密钥格式');
+    if(!['connect','settings','save','import','forget'].includes(mode))throw Error('语音设置操作无效');
+    const current=profile();
+    const opts=mode==='connect'||mode==='settings'?validate({...current,...raw}):current;
+    const next=mode==='import'?envKey:key;
+    const custom=opts.protocol==='transcriptions';
+    if(mode==='import'&&custom)throw Error('自定义服务不允许导入百炼凭证');
+    let encrypted;
+    if(mode==='import'||mode==='save'||(mode==='connect'&&next)){
+      if(!(custom?customKey(next):validKey(next)))throw Error('请检查语音服务密钥格式');
       if(!safe.isEncryptionAvailable() || safe.getSelectedStorageBackend?.()==='basic_text')throw Error('系统加密不可用，未保存密钥');
-      set('encrypted',safe.encryptString(next).toString('base64'));
-    }else if(mode==='forget')db.prepare("DELETE FROM pref WHERE name='encrypted'").run();
-    const pick=fields=>JSON.stringify(Object.fromEntries(Object.keys(fields).map(k=>[k,opts[k]])));
-    if(mode==='settings'){
-      set('settings',pick(defaults));
-      set(scope().join(':'),pick(quota));
-      set(scope().join(':')+':month',period());
+      encrypted=safe.encryptString(next).toString('base64');
     }
-    return snapshot();
+    const pick=fields=>JSON.stringify(Object.fromEntries(Object.keys(fields).map(k=>[k,opts[k]])));
+    const atomic=mode==='connect';
+    if(atomic)db.exec('BEGIN IMMEDIATE');
+    try{
+      if(encrypted)set(slot(opts),encrypted);
+      if(mode==='forget')db.prepare('DELETE FROM pref WHERE name=?').run(slot(opts));
+      if(atomic||mode==='settings'){
+        set('settings',pick(defaults));
+        // A new endpoint or model starts with its own allowance. Do not copy a paid opt-in.
+        if(!atomic && current.protocol===opts.protocol && current.endpoint===opts.endpoint && current.model===opts.model){
+          set(scope().join(':'),pick(quota));
+          set(scope().join(':')+':month',period());
+        }
+      }
+      const view=snapshot();
+      if(atomic)db.exec('COMMIT');
+      return view;
+    }catch(error){if(atomic)db.exec('ROLLBACK');throw error;}
   };
   function record(r){
-    db.prepare('INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?,?,?,?,?)').run(r.id,r.keyFingerprint,model,r.started,r.ended,r.bytes,r.official ?? null,r.firstMs ?? null,r.state);
+    db.prepare('INSERT OR REPLACE INTO calls VALUES (?,?,?,?,?,?,?,?,?)').run(r.id,r.keyFingerprint,r.model??profile().model,r.started,r.ended,r.bytes,r.official ?? null,r.firstMs ?? null,r.state);
   }
   function clear(){
     const s=snapshot();
@@ -113,4 +155,4 @@ function store(root, safe, envKey, clock=Date.now) {
   }
   return {credentials,save,snapshot,record,clear,csv,close:()=>db.close()};
 }
-module.exports={store,model,defaults,validate,validKey,endpoint};
+module.exports={store,model,defaults,validate,validKey,endpoint,transcriptionUrl,customKey};

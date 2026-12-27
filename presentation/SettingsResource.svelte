@@ -40,7 +40,8 @@
     }catch(error){
       if(accepted){snapshot=undefined;select();status='已保存，回读失败，请重新读取。';}
       else status=conflict(error)?'修订冲突，已保留输入。请先核对再重新读取。':message(error);
-    }finally{busy=false;await tick();if(status)feedback?.focus();}
+    }finally{busy=false;await tick();// A background list failure must not scroll past the control a user is editing.
+      if(status&&action!=='list')feedback?.focus();}
   }
   /** Creation captures the live settings, whereas changing an existing name never overwrites its data. */
   function submit(e:SubmitEvent){

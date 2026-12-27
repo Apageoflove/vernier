@@ -74,7 +74,7 @@
     why: (id, turnId) => get(conv(id, 'turns/' + encodeURIComponent(turnId) + '/why')),
     replay: id => post('/api/chat/replay', { session_id: id }),
     rooms: (action, body) => action ? post('/api/chat/assistant/rooms/' + action, body) : get('/api/chat/assistant/rooms'),
-    knowledge: (action, body) => action ? post('/api/chat/knowledge/' + action, body) : get('/api/chat/knowledge?' + new URLSearchParams(body)),
+    knowledge: (action, body) => action ? post('/api/chat/knowledge/' + action, body) : get('/api/chat/knowledge' + (Object.keys(body??{}).length ? '?' + new URLSearchParams(body) : '')),
     plugins: () => get('/api/chat/plugins'),
     isolated: (action, body) => post('/api/chat/isolated/' + encodeURIComponent(action), body),
     async libraryFile(conversationId, id) {
@@ -113,6 +113,7 @@
     exportTranscript: id => get(conv(id, 'export-text')),
     importTranscript: (bundle, project) => post('/api/chat/import-transcript', { bundle, project }),
     conversation: id => get(conv(id)),
+    projectHistory: (id, before=0) => get(conv(id,'project-history')+'?before='+encodeURIComponent(before)),
     research: (id, run) => get(conv(id, 'research/' + encodeURIComponent(run))),
     /** Every research run of a conversation as acceptance projections, so a reopened session still knows the next item. */
     researchRuns: id => get(conv(id, 'research')),
@@ -246,6 +247,15 @@
         body: JSON.stringify({ path }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '文件读取失败');
+      return response.blob();
+    },
+    async download(body) {
+      const response = await fetch('/api/explorer/download', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '文件下载失败');
       return response.blob();
     },
     async media(body) {

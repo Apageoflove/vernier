@@ -205,6 +205,15 @@ test('running, steer, queued, plan and assistant inputs cannot silently drop a r
     }, delivery));
   }
   await page.locator('[data-mode="assistant"]').click();
+  // The dock leaves the restricted Coding draft in place and has no Coding scope controls of its own.
+  const dock = page.locator('#bot-dock');
+  await dock.waitFor();
+  assert.match(await status.innerText(), /本次只读.*只用主线/);
+  assert.equal(await input.inputValue(), '请分析');
+  assert.equal(await dock.locator('#bot-message').inputValue(), '');
+  assert.equal(await dock.locator('#turn-scope-status, #chip-permission').count(), 0);
+  assert.equal(sends().length, 0);
+  await dock.locator('#bot-expand').click();
   // Bot cannot inherit a Coding restriction or advertise unusable Coding controls.
   await page.getByRole('button', { name: '附件与发送选项' }).press('Enter');
   const assistant = page.locator('#composer-tools');

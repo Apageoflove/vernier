@@ -169,7 +169,10 @@ test('provider editor guards billable actions and keeps reasoning, metadata and 
   button('添加').click();await tick();assert.deepEqual(drafts,[false]);
   find('[aria-label="推理 foo"]').click();await tick();
   enter(find('.model-row details input'),'high, high, low');
-  enter(find('.model-row select'),'omit','change');
+  enter(find('.model-row details select'),'omit','change');
+  const auto=find('.model-row select[aria-label="Auto 路由 foo"]');
+  assert.equal(auto.value,'');
+  enter(auto,'plan','change');
   enter(find('.num-contextWindow'),'300','change');
   enter(find('.model-search'),'absent');await tick();button('全不选').click();await tick();
   button('完整诊断（会产生少量计费）').click();await tick();assert.equal(activity.length,0);
@@ -177,6 +180,7 @@ test('provider editor guards billable actions and keeps reasoning, metadata and 
   assert.ok(find('.model-row.selected'));assert.match(d.body.textContent,/已选 1/);
   button('保存').click();await tick();
   assert.equal(submitted.length,1);assert.equal(activity[0].models[0].sources.contextWindow,'user');
+  assert.equal(activity[0].models[0].autoBilling,'plan');
   assert.equal(activity[0].models[0].reasoningOffMode,'omit');assert.equal(activity[0].models[0].reasoningSubset.join(','),'high,low');
 });
 test('copying a provider does not reuse the endpoint, masked credential, headers or identity',async t=>{

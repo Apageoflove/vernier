@@ -5,6 +5,10 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { win32 as path } from 'node:path';
 
+// Shared host installation. An explicit override must still pass the digest and capability checks below.
+export const desktopExecutor = path.normalize('E:/agent/codex/tmp/trutina-desktop/tools/wxc-exec.exe');
+export const desktopNode = path.normalize('E:/LLMLocal/mcp/runtime/node/node.exe');
+
 type MxcRequestInput = {
   executable: string;
   argv: readonly string[];

@@ -567,3 +567,29 @@ test('a numbered explanation of a quoted condition does not trigger the executio
   assert.equal(turn.assessment?.verification,'unverified');
   assert.equal(f.faux.state.callCount,1);
 });
+
+test('sidebar summarizes the visible discussion locally and respects manual labels', t=>{
+  const f=fixture(t);
+  const first='查看此项目了解此项目的所有细节和来龙去脉';
+  seedConversation(f,'summary');
+  f.store.saveConversation({...f.store.getConversation('summary')!,title:first});
+  seedTurn(f,'summary','1',{userText:first});
+  seedTurn(f,'summary','2',{userText:'现在是晚上 23:38，请帮我优化知识库分块，token=private'});
+  seedTurn(f,'summary','private',{hidden:true,userText:'不应出现在标题'});
+  const engine=f.start();
+  const summary=()=>engine.listConversations()[0]?.sidebarTitle;
+  assert.equal(summary(),'梳理项目结构 · 优化知识库分块');
+  assert.equal(engine.getConversation('summary').conversation.sidebarTitle,summary());
+  assert.equal(f.store.getConversation('summary')?.title,first);
+  assert.equal(f.store.getConversation('summary')?.sidebarTitle,undefined);
+  seedTurn(f,'summary','follow',{userText:'所以此项目接下来可以怎么优化？参考 example/parser'});
+  assert.equal(summary(),'梳理项目结构 · 优化项目 example/parser');
+  seedTurn(f,'summary','focus',{userText:'所以此项目接下来可以怎么优化？数据处理也很关键'});
+  assert.equal(summary(),'梳理项目结构 · 优化数据处理');
+  seedTurn(f,'summary','3',{userText:'继续'});
+  assert.equal(summary(),'梳理项目结构');
+  engine.updateConversation('summary',{title:'手工命名'});
+  assert.equal(summary(),undefined);
+  engine.updateConversation('summary',{title:first});
+  assert.equal(summary(),undefined);
+});

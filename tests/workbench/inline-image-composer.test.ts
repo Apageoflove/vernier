@@ -246,8 +246,9 @@ test('undo optimization after a full rewrite restores the original anchors and c
   await page.keyboard.press('ArrowLeft');
   await page.getByRole('button', { name: '优化草稿', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '优化草稿' });
-  await dialog.getByLabel('独立优化模型').selectOption(modelId);
-  await dialog.getByRole('button', { name: '调用一次模型' }).click();
+  await dialog.getByRole('combobox',{name:'优化模型'}).click();
+  await dialog.getByRole('option',{name:new RegExp(modelId)}).click();
+  await dialog.getByRole('button', { name: '生成建议', exact:true }).click();
   await dialog.getByRole('button', { name: '应用到草稿' }).click();
   assert.equal(await input.inputValue(), '重新表述');
   await page.getByRole('button', { name: '撤销优化' }).click();
