@@ -1,5 +1,6 @@
 /** Browse directory names for the local operator's project chooser. */
-import { opendir, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { physicalEntries } from '../chat/native-engine.ts';
 import { inWorkZone, isPlatformAbsolute, isWindows, pathApi, samePath } from '../platform.ts';
 
 /** Return the selected directory and immediate physical subdirectories. */
@@ -11,8 +12,8 @@ export async function listProjectFolders(input: string) {
   const physical = await realpath(path);
   if (!samePath(physical, path)) throw new Error('请选择实际目录，不能是链接');
   const folders: { name: string; path: string }[] = [];
-  const entries = await opendir(path);
-  for await (const entry of entries) {
+  const entries = await physicalEntries(path);
+  for (const entry of entries) {
     if (entry.isDirectory() && !entry.isSymbolicLink() && !/^[.$]/.test(entry.name)) {
       folders.push({ name: entry.name, path: pathApi.join(path, entry.name) });
     }

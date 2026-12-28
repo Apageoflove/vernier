@@ -1,4 +1,5 @@
 import {forecast,type Load,type Tariff} from './adaptive-cost.ts';
+import { kernelFor } from './native-kernel.ts';
 import type {TurnBlock,StepUsage} from './types.ts';
 
 export type Checkpoint={after:4|12;errors:0|1|2};
@@ -43,6 +44,29 @@ export function remainingUsage(steps:readonly StepUsage[],offset:number):Usage|n
   return Object.values(u).every(count)?u:null;
 }
 
+function peerPrices(peers: Observation[], tariff: Tariff) {
+  const kernel = kernelFor('cost');
+  const fields = ['cacheRead','cacheWrite','reasoning'] as const;
+  if (!kernel || ![tariff.prompt,tariff.completion].every(Number.isFinite)
+      || fields.some(key => tariff[key] !== undefined && !Number.isFinite(tariff[key]))) {
+    return peers.map(row => row.usage ? forecast([{stage:'main',tariff,
+      load:{...row.usage,calls:1,retry:0,rework:0}}]) : null);
+  }
+  const batch = new Float64Array(peers.length * 5);
+  for (const [index,{usage}] of peers.entries()) {
+    const row = usage && [usage.input,usage.read,usage.write,usage.output,usage.reasoning];
+    if (row && row.every(count)) batch.set(row,index*5);
+    else batch[index*5] = NaN;
+  }
+  const quotes = kernel.forecastPeers(tariff,batch);
+  if (quotes.length !== peers.length * 2) throw Error('Invalid price count');
+  return peers.map((_,index) => {
+    const amount = quotes[index*2]!;
+    const mask = quotes[index*2+1]!;
+    return count(amount) ? {expectedMicroUSD:amount, assumed:fields.filter((_,bit) => mask & (1<<bit))} : null;
+  });
+}
+
 /** Input must be earlier, independent observations of one service/version and task domain.
  * Estimate terminal failure after a landmark. A tool error alone is never a failure label. */
 export function predict(point:Checkpoint,family:string,data:readonly Observation[],tariff?:Tariff|null){
@@ -66,8 +90,7 @@ export function predict(point:Checkpoint,family:string,data:readonly Observation
     const base=mean(key);
     return base===null||!enough?base:(peers.reduce((s,r)=>s+r[key],0)+8*base)/(support+8);
   }
-  const prices=tariff&&enough?peers.map(r=>r.usage?forecast([{stage:'main',tariff,
-    load:{...r.usage,calls:1,retry:0,rework:0}}]):null):[];
+  const prices=tariff&&enough?peerPrices(peers,tariff):[];
   // Incomplete telemetry is not free, nor is a subset necessarily representative.
   const expectedMicroUSD=prices.length&&prices.every(p=>p!==null)?
     Math.ceil(prices.reduce((s,p)=>s+p!.expectedMicroUSD,0)/support):null;

@@ -70,9 +70,8 @@ export class RoundProgress {
     this.last = {diagnostic, fresh};
     const repeated=Boolean(diagnostic && !fresh && diagnostic===this.previousDiagnostic);
     this.previousDiagnostic=diagnostic;
-    const planning = results.every(r=>!r.isError && planTools.has(r.toolName));
-    if (fresh || diagnostics.length) this.emptyRounds=0;
-    else if (planning) this.emptyRounds++;
+    const planning = results.length>0 && results.every(r=>!r.isError && planTools.has(r.toolName));
+    this.emptyRounds=planning ? this.emptyRounds+1 : 0;
     if (repeated) {
       const ledger = results.find(result => result.toolName === 'ledger_update' && result.isError);
       if (ledger) return '需求更新连续失败，已暂停。请展开工具结果查看错误码。缺少证据时先验证，需求 ID 无效时先调用 ledger_read。';
@@ -80,6 +79,7 @@ export class RoundProgress {
     }
     if (this.emptyRounds>=limits.replanRounds && results.length && results.every(r=>planTools.has(r.toolName))) return this.replanReason();
   }
+  blockedReply(){ this.emptyRounds++; }
   replanReason() {
     if (this.emptyRounds>=limits.replanRounds) return '连续三轮重新规划，未取得新工具结果或产物，已暂停。请核对已有证据后再继续。';
   }

@@ -87,8 +87,7 @@
     const sessionId = context().sessionId, seq = ++captureRequest;
     const active = () => !view.hidden && seq === captureRequest && context().sessionId === sessionId;
     const session = H.state.convs.get(sessionId);
-    const header = h('h2', { text: '项目沉淀' });
-    capture.replaceChildren(header);
+    capture.replaceChildren();
     if (!sessionId || session?.origin !== 'user' || session.archived || session.memoryEnabled === false) {
       capture.append(h('p', { class: 'market-meta', text: '在当前本地项目对话中管理沉淀。' }));
       return;
@@ -318,11 +317,27 @@
     const draft = document.getElementById('input').value;
     H.composer.setText(draft.includes('@知识库') ? draft : `@知识库 ${draft}`);
   }
-  view.append(h('div', { class: 'market-shell' }, h('header', { class: 'market-header' }, title, button('返回对话', () => H.automation.showChat())),
-    h('section', { class: 'vault-files', 'aria-label': '文档与检索' },
-    h('div', { class: 'market-actions' }, button('新建 Markdown', () => editor()), h('div',{class:'field'},h('span',{class:'field-label',text:'导入 Markdown'}),file), linkButton, notes, button('更新语义索引', index), button('在对话中引用知识库', mention)),
-    h('form', { class: 'market-actions', onsubmit: search }, query, h('button', { type: 'submit', class: 'btn', text: '检索' })), status, error, list, detail),
-    h('section', {class: 'vault-scope', 'aria-label':'项目上下文与沉淀'}, field('项目上下文', projectPicker), capture), storage));
+  // Each area stays mounted so a search, file selection or pending review survives navigation.
+  const documents=h('section',{class:'vault-files',tabindex:-1,'aria-label':'文档与检索'},
+    h('div',{class:'vault-heading'},h('h2',{text:'文档与检索'}),button('在对话中引用知识库',mention)),
+    h('form',{class:'market-actions',onsubmit:search},query,h('button',{type:'submit',class:'btn primary',text:'检索'})),
+    status,error,list,detail,
+    h('div',{class:'market-actions vault-tools'},button('新建 Markdown',()=>editor()),
+      h('div',{class:'field'},h('span',{class:'field-label',text:'导入 Markdown'}),file),
+      linkButton,notes,button('更新语义索引',index)));
+  const scope=h('section',{class:'vault-scope',tabindex:-1,'aria-label':'项目上下文与沉淀'},
+    h('h2',{text:'项目沉淀'}),h('p',{class:'vault-hint',text:'核对来源与证据，决定哪些结论可长期保留。'}),capture);
+  storage.className='vault-originals';storage.tabIndex=-1;
+  function jump(label,icon,target){
+    const control=button(label,()=>{target.focus({preventScroll:true});target.scrollIntoView({block:'start'});});
+    control.prepend(H.icon(icon));return control;
+  }
+  view.append(h('div',{class:'market-shell vault-home'},
+    h('header',{class:'market-header'},h('div',{},title,h('p',{text:'保存项目资料与决定，检索原文，在下一轮对话中引用。'})),
+      button('返回对话',()=>H.automation.showChat())),
+    h('div',{class:'vault-navigation'},field('项目上下文',projectPicker),
+      h('nav',{'aria-label':'知识库分区'},jump('文档','file',documents),jump('栏目与原件','folder',storage),jump('项目沉淀','check-circle',scope))),
+    documents,storage,scope));
   projectPicker.addEventListener('change', () => { generation++; detail.replaceChildren(); void captures(); void load(); });
   window.addEventListener('harness:event', ({ detail: event }) => {
     if (!view.hidden && context().sessionId && event?.type === 'turn' && event.turn?.conversationId === context().sessionId &&

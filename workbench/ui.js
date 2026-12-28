@@ -107,6 +107,7 @@
     'check-circle': [['c', 12, 12, 8.5], ['p', 'M8 12.3l2.8 2.7L16 9.5']],
     calendar: [['r', 3.5, 5, 17, 15, 2], ['p', 'M3.5 10h17M8 3v4M16 3v4']],
     message: [['p', 'M4 5.5h16v11H9.5L5 20v-3.5H4z']],
+    'switch-model': [['p','M3 7h17l-4-4M21 17H4l4 4M3 7l4 4M21 17l-4-4']],
     play: [['p', 'M8 5.5v13l10.5-6.5z']],
     link: [['p', 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1']],
   };
@@ -352,9 +353,11 @@
     const prev = h('button', { type: 'button', class: 'icon-btn lightbox-nav prev', 'aria-label': '上一个', title: '上一个 (←)' }, icon('chevron-left'));
     const next = h('button', { type: 'button', class: 'icon-btn lightbox-nav next', 'aria-label': '下一个', title: '下一个 (→)' }, icon('chevron-right'));
     const closeBtn = h('button', { type: 'button', class: 'icon-btn lightbox-close', 'aria-label': '关闭', title: '关闭 (Esc)' }, icon('x'));
+    const annotate=h('button',{type:'button',class:'btn lightbox-annotate',text:'框选标注'});
+    annotate.onclick=()=>H.annotations?.image(stage.querySelector('img'),close);
     const removeBtn = options.onRemove ? h('button', { type: 'button', class: 'btn lightbox-remove', text: '移除' }) : null;
     const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': '附件预览', tabindex: '-1' },
-      h('div', { class: 'lightbox-top' }, counter, h('span', { class: 'grow' }), removeBtn, closeBtn), prev, stage, next, caption);
+      h('div', { class: 'lightbox-top' }, counter, h('span', { class: 'grow' }), annotate, removeBtn, closeBtn), prev, stage, next, caption);
     let removeLayer = () => {};
     const close = () => {
       if (!box.isConnected) return;
@@ -364,6 +367,7 @@
     };
     function show() {
       const it = list[index];
+      annotate.hidden=it.kind!=='image'||!H.annotations||!H.composer?.annotate;
       stage.replaceChildren();
       if (it.kind === 'image') stage.append(h('img', { class: 'lightbox-img', src: it.src, alt: it.name || '' }));
       else {

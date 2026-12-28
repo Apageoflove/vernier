@@ -1,0 +1,25 @@
+VERNIER · Rust modules
+
+Use Node.js 24.16+ and current stable Rust. Build from the repository root.
+On Linux, use the commands below without sudo.
+
+  cargo test --locked --workspace --manifest-path rust/Cargo.toml
+  cargo build --locked --release --manifest-path rust/Cargo.toml -p vernier-node -p vernier-engine
+  cp rust/target/release/libvernier_node.so rust/target/vernier_node.node
+
+On Windows, use rust/tools/build-node.ps1. In either case, run
+
+  node rust/tools/check-profiles.mjs
+  node --conditions=vernier-rust-fast rust/tools/check-engine.mjs
+  node --conditions=vernier-rust rust/tools/verify-kernel.mjs
+
+The source CLI defaults to TypeScript. To enable the fast profile after installing
+the Pi dependencies described in README.md, use
+
+  node --conditions=vernier-rust-fast src/cli.ts workbench
+
+The fast profile covers shell isolation classification, alignment, index scoring,
+context sizing and local directory scans. The host still enforces permissions and
+handles tool calls. Pricing, budget and routing use TypeScript in this profile.
+Use --conditions=vernier-rust for differential tests of all native modules. ABI 2
+and engine protocol 1 must match. Do not reuse binaries from another platform.

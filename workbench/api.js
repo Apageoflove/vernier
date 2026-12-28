@@ -110,6 +110,8 @@
     },
     /** Whether a staged desktop build is waiting to be installed by the shell. Read-only. */
     updateOffer: () => get('/api/chat/desktop-update/offer'),
+    continueInNew:(id,body)=>post(conv(id,'handoff'),body),
+    handoff: id => get(conv(id, 'handoff')),
     exportTranscript: id => get(conv(id, 'export-text')),
     importTranscript: (bundle, project) => post('/api/chat/import-transcript', { bundle, project }),
     conversation: id => get(conv(id)),

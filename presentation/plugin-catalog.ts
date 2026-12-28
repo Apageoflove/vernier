@@ -12,6 +12,8 @@ type Mutation={id:string;trust?:true;config?:Record<string,string>;disabledTools
 type Tools={tools:{name:string}[]};
 type Owner={id:string;conversation:string};
 export type PluginHost={
+  state?:{turns:import('../src/chat/types.ts').Turn[]};
+  actions?:{open(id:string,options:{turnId:string}):unknown};
   current():{id:string}|null|undefined;
   icon(name:string):Node;
   automation?:{showChat():void};insights?:{hide():void};

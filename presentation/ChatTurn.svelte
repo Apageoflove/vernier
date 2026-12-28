@@ -56,7 +56,11 @@
   let answer=$derived((turn.status==='done'||turn.status==='incomplete')&&!turn.undone&&
     turn.outcome!=='unconfirmed'&&turn.planReview?.kind!=='draft'
     ?turn.blocks.findLast(b=>b.kind==='text'&&!!b.text.trim()):undefined);
-  let compact=$derived(!!answer&&!expanded);
+  // Pauses and failures show a labelled partial reply, never a fabricated final answer.
+  let stopped=$derived(turn.status==='aborted');
+  let partial=$derived(stopped&&!turn.undone&&!turn.planReview
+    ?turn.blocks.findLast(b=>b.kind==='text'&&!!b.text.trim()):undefined);
+  let compact=$derived(!running&&!expanded&&(!!answer||stopped&&!turn.undone&&!turn.planReview));
   let issues=$derived(!!answer&&turn.blocks.some(b=>b.kind==='tool'&&(b.status==='denied'||b.status==='error')));
   let flowOpen=$state(false);
   let previousFailures=0;
@@ -64,7 +68,7 @@
   $effect(()=>{
     const failures=trace?.failures??0;
     // Replayed failures have visible cards. Do not expand hundreds of steps on cold start.
-    if(!deferred&&failures&&!previousFailures) flowOpen=true;
+    if(running&&!deferred&&failures&&!previousFailures) flowOpen=true;
     previousFailures=failures;
   });
   /** Preserve the host object for identity-sensitive actions and snapshot its mutable fields for Svelte. */
@@ -75,7 +79,28 @@
       focusAnchor=active&&article.contains(active)?active.dataset.blockId:undefined;
     }
     if(next.status==='running')expanded=false;
-    else if(running&&article?.contains(document.activeElement))expanded=true;
+    else if(running && next.planReview?.kind!=='draft'){
+      // Preserve an explicitly focused inspector until its reader leaves. All
+      // other disclosures fold even if a native toggle event is still queued.
+      const inspecting=document.activeElement?.closest('.tool.open,.operator-flow[open]');
+      const collapse=()=>{
+        expanded=false;flowOpen=false;opened={};
+        article?.querySelectorAll<HTMLDetailsElement>('.operator-flow[open],.turn-process[open]').forEach(el=>el.open=false);
+      };
+      if(inspecting&&article?.contains(inspecting)){
+        expanded=true;
+        const leave=(event:Event)=>{
+          if(inspecting.contains((event as FocusEvent).relatedTarget as Node|null))return;
+          // A keyed replacement can synchronously detach and restore focus.
+          queueMicrotask(()=>{
+            if(inspecting.contains(document.activeElement))return;
+            inspecting.removeEventListener('focusout',leave);
+            if(!running)collapse();
+          });
+        };
+        inspecting.addEventListener('focusout',leave);
+      }else collapse();
+    }
     source=next;
     turn={...next};
     features={...H.state.settings?.features};
@@ -121,7 +146,7 @@
   <button type="button" class="icon-btn xs" title={label} aria-label={label} onclick={run}><ChatIcon {H} {name}/></button>
 {/snippet}
 {#snippet block(b:Block,process:boolean)}
-  <ChatBlock {H} {b} {features} final={answer?.id===b.id} ctx={process?{...ctx,process}:ctx} bind:this={controls[b.id]} refresh={()=>update(source)}/>
+  <ChatBlock {H} {b} {features} final={(answer??partial)?.id===b.id} ctx={process?{...ctx,process}:ctx} bind:this={controls[b.id]} refresh={()=>update(source)}/>
 {/snippet}
 <article bind:this={article} class={'turn st-'+turn.status} class:undone={turn.undone} class:answer-only={compact} data-turn-id={turn.id}>
   <div class="user-row"><div class="user-bubble" data-message-id={turn.messages?.[0]?.id??turn.id}>
@@ -143,7 +168,8 @@
     </div>
   </div></div>
   <div class="assistant">
-    {#if answer && (turn.blocks.length>1 || facts || turn.usage || turn.verification || turn.assessment || turn.modelId)}
+    {#if compact && stopped}<div class="partial-label">{partial?'中断前的最后回复':'运行中断，尚无最终回复'}</div>{/if}
+    {#if (answer || stopped&&!turn.undone&&!turn.planReview) && (turn.blocks.length>1 || stopped || facts || turn.usage || turn.verification || turn.assessment || turn.modelId)}
       <button type="button" class="turn-steps" class:issues aria-expanded={expanded} onclick={()=>flushSync(()=>{expanded=!expanded;})}>
         <ChatIcon {H} name="chevron-right"/>
         <span data-ui-label>{expanded?'收起执行过程':issues?'查看执行过程与异常':'查看执行过程'}</span>

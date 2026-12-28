@@ -1,4 +1,6 @@
 import { eligibleSource } from './direct-route.ts';
+import { kernelFor } from './native-kernel.ts';
+const nativeKernel = kernelFor('routing');
 import { benchmarkFor, checkedImport, tiers, tierName, type BillingTier } from './magpie-auto.ts';
 import {sensitiveWork} from './native-methods.ts';
 import { describeModelReasoning } from './model-reasoning.ts';
@@ -137,27 +139,56 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
     const mean=shared.reduce((x,y)=>x+y,0)/shared.length;
     return mean>=6&&((general!==undefined&&general>=8)||(shared.length>=2&&shared.every(n=>n>=8)));
   }
-  // A free alternative may replace a clearly outmatched prepaid model. Crossing
-  // into metered billing never happens on benchmark evidence alone.
-  const payable=pool.every(p=>p.tier==='metered');
-  const eligible=pool.filter(p=>payable||p.tier!=='metered');
-  // An unmeasured route is not a comparative winner. Without this second
-  // ordering step, removing a weak plan could promote an unrelated unknown.
-  const beaten=new Set<Picked>(),supported=new Set<Picked>();
-  for(const p of eligible)for(const q of eligible)if(dominates(p,q)){
-    supported.add(p);beaten.add(q);
+  function selectCandidates() {
+    if (nativeKernel) {
+      const ordered = [...pool].sort((left, right) => left.id.localeCompare(right.id));
+      const result = nativeKernel.selectRoute(ordered.map(candidate => {
+        const history = local.get(candidate)!;
+        const scores = evidence.get(candidate);
+        const rating = merit(candidate);
+        return {
+          tier: rank(candidate), metered: candidate.tier === 'metered', family: candidate.family,
+          utility: utility(candidate), merit: rating, band: qualityFirst ? Math.round(rating * 4) : 0,
+          price: candidate.price ?? undefined, samples: history.length,
+          successes: history.filter(attempt => attempt.status === 'done').length,
+          lastFailure: history.at(-1)?.status === 'error', general: scores?.get('index'),
+          metrics: metrics.map(name => scores?.get(name)),
+        };
+      }), qualityFirst, Boolean(work.role));
+      if (!result) return null;
+      const primary = ordered[result.primary];
+      if (!primary || (primary.tier === 'metered' && pool.some(row => row.tier !== 'metered'))) return null;
+      return {
+        primary, alternate: result.alternate === undefined ? undefined : ordered[result.alternate],
+        first: result.first.map(index => ordered[index]!), omitted: result.omitted,
+      };
+    }
+    // A free alternative may replace a clearly outmatched prepaid model. Crossing
+    // into metered billing never happens on benchmark evidence alone.
+    const payable=pool.every(p=>p.tier==='metered');
+    const eligible=pool.filter(p=>payable||p.tier!=='metered');
+    // An unmeasured route is not a comparative winner. Without this second
+    // ordering step, removing a weak plan could promote an unrelated unknown.
+    const beaten=new Set<Picked>(),supported=new Set<Picked>();
+    for(const p of eligible)for(const q of eligible)if(dominates(p,q)){
+      supported.add(p);beaten.add(q);
+    }
+    const shortlist=eligible.filter(p=>!beaten.has(p));
+    const band=(p:Picked)=>qualityFirst?Math.round(merit(p)*4):0;
+    const support=(p:Picked)=>Number(supported.has(p)&&!beaten.has(p));
+    const compare=(a:Picked,b:Picked)=>rank(a)-rank(b)||support(b)-support(a)||band(b)-band(a)||utility(b)-utility(a)||a.id.localeCompare(b.id);
+    // Partial coverage can form an intransitive comparison cycle. Keep Auto usable.
+    const leaders=(shortlist.length?shortlist:eligible).sort(compare);
+    const first=leaders.filter(p=>rank(p)===rank(leaders[0]));
+    const frontier=work.role?first.filter(p=>!first.some(q=>q.price!==null&&p.price!==null&&
+      support(q)>=support(p)&&q.price<=p.price && merit(q)>=merit(p) && (q.price<p.price||merit(q)>merit(p)))):first;
+    const primary=frontier[0];
+    const alternate=[...leaders,...pool.sort(compare)].find(p=>p.family&&primary.family&&p.family!==primary.family);
+    return {primary, alternate, first, omitted: eligible.length - leaders.length};
   }
-  const shortlist=eligible.filter(p=>!beaten.has(p));
-  const band=(p:Picked)=>qualityFirst?Math.round(merit(p)*4):0;
-  const support=(p:Picked)=>Number(supported.has(p)&&!beaten.has(p));
-  const compare=(a:Picked,b:Picked)=>rank(a)-rank(b)||support(b)-support(a)||band(b)-band(a)||utility(b)-utility(a)||a.id.localeCompare(b.id);
-  // Partial coverage can form an intransitive comparison cycle. Keep Auto usable.
-  const leaders=(shortlist.length?shortlist:eligible).sort(compare);
-  const first=leaders.filter(p=>rank(p)===rank(leaders[0]));
-  const frontier=work.role?first.filter(p=>!first.some(q=>q.price!==null&&p.price!==null&&
-    support(q)>=support(p)&&q.price<=p.price && merit(q)>=merit(p) && (q.price<p.price||merit(q)>merit(p)))):first;
-  const primary=frontier[0];
-  const alternate=[...leaders,...pool.sort(compare)].find(p=>p.family&&primary.family&&p.family!==primary.family);
+  const picked = selectCandidates();
+  if (!picked) return null;
+  const {primary, alternate, first, omitted} = picked;
   const next=THINKING_LEVELS.find(level=>level!=='off'&&THINKING_LEVELS.indexOf(level)>THINKING_LEVELS.indexOf(primary.thinking)
     &&describeModelReasoning(models.find(m=>m.id===primary.id)!).supported.includes(level));
   const upgrade=first.filter(p=>p.quality>primary.quality+.4).sort((a,b)=>b.quality-a.quality)[0]??
@@ -167,7 +198,6 @@ export function chooseAuto(work:Work,models:readonly ModelInfo[],turns:readonly 
   const measured=evidence.get(primary);
   const sources=metrics.filter(k=>measured?.has(k));
   const comparison=qualityFirst&&sources.length?' · AA 参考 '+sources.map(k=>k+' '+measured!.get(k)!.toFixed(1)).join(' / '):qualityFirst&&billing?' · AA 无匹配专项成绩':'';
-  const omitted=eligible.length-leaders.length;
   const selection=(work.role?work.role+' · ':'')+(qualityFirst?'质量优先':'轻量任务')+' · 同档 '+first.length+' 个候选 · '+proof+comparison+
     (omitted?' · 根据同类验收或 AA 明显差距排除 '+omitted+' 个候选':'');
   return {primary,alternate,upgrade,domain,why:selection+' · '+domain+' · '+['轻量优先','均衡','深度推理'][depth]+

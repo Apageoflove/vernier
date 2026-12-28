@@ -887,6 +887,8 @@ export interface ChatEngine {
   isBusy?(id: string): boolean;
   setDesktopUpdatePending?(pending: boolean): boolean;
   projectHistory?(id: string, before: number): ReturnType<typeof import('./project-history.ts').projectHistory>;
+  handoff?(id:string):ReturnType<typeof import('./conversation-transfer.ts').handoff>;
+  continueInNew?(id:string,stamp:string,brief:string,modelId:string|null):Conversation;
   exportTranscript?(id: string): unknown;
   importTranscript?(bundle: unknown, project: string): Conversation;
   ledger?(id: string, method: string, input: Record<string, unknown>): import('./requirements-ledger.ts').Requirement[];
@@ -896,7 +898,7 @@ export interface ChatEngine {
   createConversation(input: { project: string; title?: string; modelId?: string | null; autoRoute?: import('./auto-route.ts').Strategy; permission?: PermissionMode; origin?: string }, afterCommit?: (notify: () => void) => void): Conversation;
   updateConversation(id: string, patch: Partial<Pick<Conversation, "title" | "pinned" | "archived" | "modelId" | "autoRoute" | "permission" | "thinking" | "unread" | "project" | "memoryEnabled">> & {expectedRevision?: number}): Conversation;
   deleteConversation(id: string): Promise<void>;
-  getConversation(id: string): { conversation: Conversation; turns: Turn[] };
+  getConversation(id: string): { conversation: Conversation; turns: Turn[]; handoffContext?:string };
   /**
    * Starts a turn and resolves once accepted. While running, delivery chooses steer or follow-up.
    *

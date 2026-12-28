@@ -38,7 +38,9 @@ export class ToolLoop {
     const excerpt = typeof limit === 'number' && Number.isInteger(limit) && limit > 0 && limit <= 32;
     if (!excerpt && name === 'read' && path && version && this.previousReads?.get(signature(path,args)) === version)
       return '压缩后重复读取相同版本及范围，已暂停。请引用已有材料或选择新的范围。';
-    const key = signature(name,args);
+    // A watcher reading the same range of a growing log is making progress.
+    // Tie only host-verified read versions to the key, never a model-provided timestamp.
+    const key = signature(name,name==='read' && path && version ? [args,path,version] : args);
     this.recent.push(key);
     if (this.recent.length > Math.max(4,this.limit)) this.recent.shift();
     const tail = this.recent.slice(-this.limit);

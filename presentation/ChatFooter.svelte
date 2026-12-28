@@ -10,6 +10,16 @@
   let bot=$derived(/^(assistant|bot:)/.test(H.state.convs.get(turn.conversationId)?.origin??''));
   let denied=$derived(turn.blocks.findLast(b=>b.kind==='tool'&&b.status==='denied'));
   let paused=$derived(turn.status==='aborted'&&turn.blocks.some(b=>b.id.startsWith('hook:loop:')));
+  let pause=$derived(turn.blocks.findLast(b=>b.kind==='notice'&&b.id.startsWith('hook:loop:')));
+  let debt=$derived(turn.blocks.findLast(b=>b.kind==='notice'&&b.id==='notice:live-goals'));
+  let explanation=$derived.by(()=>{
+    const a=turn.assessment;
+    if(!a)return '';
+    const rule=a.verification==='verified'?'本轮已结束，当前版本有目标验收回执或改动后的有效验证记录。':
+      a.verification==='failed'?'实际检查未通过。展开交付证据可核对命令和退出码。':
+      '尚无足够证据确认当前版本达标。需要结束本轮，核销待办，并取得有效检查结果或目标验收回执。';
+    return [rule,...a.reasons,debt?.kind==='notice'?debt.text.split('\n').slice(0,2).join('\n'):''].filter(Boolean).join('\n');
+  });
   async function askAndContinue(){
     const id=turn.conversationId;
     if(!canContinue||id!==H.state.currentId||!H.actions.patchCurrent)return;
@@ -51,9 +61,14 @@
       <button type="button" class="review-link foot-undo" disabled={locked||turn.checkpointRetired} title={turn.checkpointRetired?'检查点已清理':'预览本轮及之后的变更'} aria-label="撤销本轮改动" onclick={()=>H.actions.undo(source??turn)}><ChatIcon {H} name="undo"/>撤销</button>
     </div>
   {/if}
+  {#if paused && pause?.kind==='notice'}
+    <div class="pause-reason" role="status"><strong>自动暂停</strong><span>{pause.text.replace(/^已暂停\s*·?\s*/,'')}</span></div>
+  {/if}
   <div class="turn-foot">
     {#if turn.assessment&&!turn.undone}
-      <span class="foot-flag delivery-state" title={turn.assessment.reasons.join('\n')}>{deliveryLabel(turn.assessment)}</span>
+      <details class="acceptance-rule"><summary class="foot-flag delivery-state" title="查看判断依据">{deliveryLabel(turn.assessment)}</summary>
+        <div>{explanation}</div>
+      </details>
     {/if}
     <svelte:element this={receipt?'div':'span'} class="foot-meta">
       {#if bot}
@@ -92,7 +107,7 @@
       {/if}
     </svelte:element>
     <span class="foot-actions">
-    {#if paused}<span class="foot-flag warn">已暂停</span>{/if}
+
     {#if canContinue&&denied?.kind==='tool'&&/隔离|权限策略|PERMISSION_DENIED/.test(denied.result)}
       <button type="button" class="btn xs" onclick={askAndContinue}>切换为手动确认并继续</button>
     {/if}
@@ -100,8 +115,8 @@
       <ChatCopy {H} getText={()=>answer??turnText(turn)} label="复制回答"/>
       {#if !locked}<button type="button" class="icon-btn xs" title="重新生成，作为新一轮执行" aria-label="重新生成" onclick={()=>H.actions.retry(turn)}><ChatIcon {H} name="retry"/></button>{/if}
       {#if canContinue}
-        <span class="resume-actions"><button class="btn xs foot-continue" type="button" title="从中断处继续，不重复发送消息" onclick={()=>H.actions.continueTurn(source??turn)}><ChatIcon {H} name="retry"/>{turn.status==='incomplete'?'继续补齐':'继续'}</button>
-          {#if H.state.models?.some(m=>m.id!==turn.modelId)}<button type="button" class="btn xs" onclick={()=>H.actions.continueTurn(source??turn,true)}>使用备用模型</button>{/if}
+        <span class="resume-actions"><button class="btn xs foot-continue" type="button" aria-label="继续" title="沿用当前模型，接着未完成的一轮执行" onclick={()=>H.actions.continueTurn(source??turn)}><ChatIcon {H} name="play"/></button>
+          {#if H.state.models?.some(m=>m.id!==turn.modelId)}<button type="button" class="btn xs foot-switch" title="选择备用模型或查看接力顺序" aria-label="使用备用模型" onclick={()=>H.actions.continueTurn(source??turn,true)}><ChatIcon {H} name="switch-model"/></button>{/if}
         </span>
       {/if}
     </span>

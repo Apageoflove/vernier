@@ -1,0 +1,10 @@
+[package]
+name = "vernier-engine"
+description = "VERNIER bounded local workbench service over private stdio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+vernier-kernel = { path = "../vernier-kernel" }

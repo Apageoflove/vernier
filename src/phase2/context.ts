@@ -1,3 +1,5 @@
+import {kernelFor} from '../chat/native-kernel.ts';
+
 export type ContextTurn = {
   readonly id: string;
   readonly digest: string;
@@ -45,12 +47,21 @@ export function compactContext(input: CompactContextInput, budget: number): Comp
   const turnPrefix = '# 近期轮次\n';
   const mandatoryText = mandatory.join('\n\n');
 
-  let retained = turns;
-  let text = `${mandatoryText}\n\n${turnPrefix}${turns.map(formatTurn).join('\n')}`;
-  while (retained.length > 0 && utf8Bytes(text) > budget) {
-    retained = retained.slice(0, -1);
-    text = `${mandatoryText}\n\n${turnPrefix}${retained.map(formatTurn).join('\n')}`;
+  const native = kernelFor('context');
+  const header = `${mandatoryText}\n\n${turnPrefix}`;
+  const lines = turns.map(formatTurn);
+  let count = native?.contextKeep(header,lines,budget);
+  if (count === undefined) {
+    count = 0;
+    let used = utf8Bytes(header);
+    for (const line of lines) {
+      used += utf8Bytes(line) + Number(count > 0);
+      if (used > budget) break;
+      count++;
+    }
   }
+  const retained = turns.slice(0,count);
+  const text = header + lines.slice(0,count).join('\n');
   const bytes = utf8Bytes(text);
   return {
     text,

@@ -229,7 +229,7 @@ body.resizing iframe, body.resizing .chat-scroll { pointer-events: none; }
 .turn-steps.issues { color:var(--warning-surface-fg,var(--fg-subtle)); }
 html body #chat .turn.answer-only > .assistant > :is(.operator-flow,.turn-why),
 html body #chat .turn.answer-only > .assistant > .turn-foot > .foot-meta,
-html body #chat .turn.answer-only > .assistant > .blocks > :not(.turn-answer,.handoff,section.todo-card,.error,.video-card,.user-row,.approval.pending,.question.pending,.verify-gate.warn) { display:none; }
+html body #chat .turn.answer-only > .assistant > .blocks > :not(.turn-answer,.handoff,section.todo-card,.error,.video-card,.user-row,.approval.pending,.approval:has(.dec-interrupted),.question.pending,.verify-gate.warn) { display:none; }
 .turn.undone .blocks { opacity: .72; }
 .user-row { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 .user-bubble { max-width: min(82%, 640px); background: var(--bubble); border-radius: var(--r-lg); padding: 8px 14px; overflow-wrap: anywhere; }
@@ -1361,3 +1361,65 @@ dialog:has(.rewind-sheet) { width:min(600px,94vw);border-radius:20px; }
 #site-surface {flex:1;min-height:0;background:var(--bg);border-top:1px solid var(--border)}
 
 .settings-label{display:none}
+
+/* Keep chronological order and centre the short outline within the chat viewport. */
+.turn-index:not([hidden]) { display:flex; flex-direction:column; justify-content:center }
+.turn-index .turn-ticks { min-height:0; flex:0 1 auto; width:100% }
+.turn-index .turn-tick { justify-content:center; padding:0; position:relative }
+.turn-index .turn-tick::after { position:absolute; right:0 }
+.turn-index .turn-tick::before { transition:width .32s ease,background-color .24s }
+#sidebar .conv-caption { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#sidebar .conv:is(:hover,:focus-visible) .conv-caption { overflow:visible; width:max-content; text-overflow:clip }
+@media(prefers-reduced-motion:reduce){.turn-index .turn-tick::before{transition:none}}
+/* Chromium renders these pickers in the top layer even inside a modal dialog.
+   Keep native value binding, keyboard navigation and assistive technology. */
+@supports (appearance:base-select) {
+ select[data-native]:not([multiple]):not([size]),select[data-native]::picker(select) { appearance:base-select }
+ select[data-native]:not([multiple]):not([size]) {
+  align-items:center; gap:.65em; min-height:30px; padding:5px 10px;
+  color:var(--fg); background:var(--panel); border:1px solid var(--border); border-radius:9px;
+ }
+ select[data-native]::picker-icon { color:var(--fg-subtle); transition:transform .16s }
+ select[data-native]:open::picker-icon { transform:rotate(180deg) }
+ select[data-native]::picker(select) {
+  padding:5px; margin-block:5px; border:1px solid var(--border); border-radius:13px;
+  color:var(--fg); background:var(--panel); font:inherit; box-shadow:0 12px 38px #0003;
+  max-height:min(340px,55vh); min-width:max(7.8em,anchor-size(width)); max-width:min(88vw,34em);
+  overflow:auto; scrollbar-width:thin;
+ }
+ html body select[data-native] option { display:flex; align-items:center; padding:7px 11px; border-radius:8px;
+  gap:10px; background:var(--panel); color:var(--fg); font-size:var(--fs-sm); overflow-wrap:anywhere }
+ html body select[data-native] option:checked { background:color-mix(in srgb,var(--fg) 9%,var(--panel));font-weight:600 }
+ html body select[data-native] option:is(:hover,:focus-visible) { background:var(--hover); outline-offset:-2px }
+ select[data-native] option::checkmark { color:var(--fg); order:1; margin-inline-start:auto }
+ select[data-native] option:disabled { opacity:1;color:var(--fg-subtle) }
+}
+
+dialog.modal:has(.handoff-preview) {width:min(760px,92vw);max-width:92vw}
+.handoff-preview {display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+.handoff-preview .row {justify-content:space-between}
+.handoff-preview small {font-size:var(--fs-sm);color:var(--fg-subtle);line-height:1.6}
+.handoff-text {width:100%;box-sizing:border-box;resize:vertical;height:min(46vh,480px);color:var(--fg);background:var(--panel);font:inherit;line-height:1.7;padding:16px;border:1px solid var(--border);border-radius:12px}
+
+::highlight(vernier-notes){background:light-dark(#ffe7a4,#764e1b);color:var(--fg)}
+.quote-action.btn{position:fixed;z-index:9999;box-shadow:0 6px 23px #0003;border:0;background:var(--fg);color:var(--panel);border-radius:16px;padding:7px 14px}
+.note-pins {display:flex;gap:4px;justify-content:flex-end}
+.note-pin {border-radius:50%;width:23px;height:23px;color:#fff;background:#c23926;border:none;cursor:pointer}
+.quote-preview blockquote {white-space:pre-wrap;overflow:auto;max-height:26vh;border-left:3px solid var(--fg-subtle);font-size:var(--fs-sm);padding:4px 12px;margin:0 0 14px;overflow-wrap:anywhere}
+.note-field,.note-studio textarea {border:1px solid var(--border);padding:10px;border-radius:10px;color:var(--fg);background:var(--panel);width:100%;min-height:78px;font:inherit;resize:vertical}
+.note-studio {width:min(1180px,94vw);padding:18px;background:var(--panel);color:var(--fg);border-radius:18px;border:1px solid var(--border)}
+.note-studio::backdrop {background:#080b16a8}
+.note-studio :is(header,footer),.region-list section>div {display:flex;align-items:center;gap:14px;justify-content:space-between}
+.note-studio :is(header,footer)>span,.region-list p {color:var(--fg-subtle);font-size:var(--fs-sm);margin-right:auto}
+.region-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(205px,26%);gap:16px;margin:16px 0;height:59vh}
+.region-stage{display:grid;place-items:center;background:var(--hover);border-radius:12px;min-height:0;overflow:hidden}
+.region-stage canvas{display:block;max-width:100%;max-height:59vh;touch-action:none;cursor:crosshair}
+.region-list{overflow:auto;min-width:0}
+.region-list section{margin-bottom:12px}
+.region-list textarea{margin-top:6px;font-size:var(--fs-sm)}
+@media(max-width:680px){.region-body{grid-template-columns:1fr;grid-template-rows:39vh auto;height:64vh}.region-stage canvas{max-height:39vh}.note-studio :is(header,footer)>span{display:none}}
+
+.handoff-bar:not([hidden]) {display:flex;align-items:center;justify-content:center;gap:12px;padding:7px 12px;flex-wrap:wrap;flex:none;background:var(--brand-soft);color:var(--fg-subtle);font-size:var(--fs-sm)}
+.handoff-bar .btn {color:var(--fg);border-radius:14px;background:var(--panel)}
+.handoff-preview pre.handoff-text {white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;resize:none}
+#chat .acceptance-rule summary {list-style:none}

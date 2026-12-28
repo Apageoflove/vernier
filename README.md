@@ -1,10 +1,19 @@
 # VERNIER
 
-Windows 上的本地编程工作台。你可以在一段对话里推进任务，查看每轮文件差异和用量，在任务图中回到较早的步骤，并在核对快照后撤销改动。
+适用于 Linux 和 Windows 的本地编程工作台。你可以在一段对话里推进任务，查看每轮文件差异和用量，在任务图中回到较早的步骤，并在核对快照后撤销改动。
 
 **[下载 Windows x64 预览版 R17](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip)** · [SHA-256](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip.sha256) · [发行说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows) · [稳定版下载](https://github.com/Apageoflove/vernier/releases/latest)
 
 [完整架构与验收手册](docs/architecture.md) · [版本边界](docs/release-r17.md) · [开发指南](docs/trutina-current-guide.md) · [离线评测](scripts/eval/README.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
+
+## Linux R18 测试版
+
+[Linux x64 下载与更新说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.16-r18-linux) · [Rust 构建步骤](rust/NOTES.txt) · [工作台操作说明](docs/trutina-current-guide.md)
+
+- 在会话菜单中选择「在新会话中接续」，核对目标、修正、错误和检查记录。接续资料单独保存，确认后再发送。也可复制会话 ID 或导出文字。
+- 在聊天中选中文字，或在图片预览中框选多处，添加意见并写入草稿。结束后默认收起运行过程。暂停卡片列出原因，点击验收状态可查看判断依据。
+- 在插件市场查看用量、执行轨迹与文件时间线。知识库管理输入资料，产物库管理会话插件的输出。
+- Linux x64 桌面包默认启用 Rust 快速配置。下面的源码方式也支持其他架构，运行前请核对 Node.js 和依赖兼容性。
 
 ## R17 可以先试什么
 
@@ -45,14 +54,14 @@ Windows 上的本地编程工作台。你可以在一段对话里推进任务，
 
 ### Linux 工作台
 
-以下命令针对独立的 Linux R2 分支。R17 的 Windows 包不能用于 Linux。
+下面是从 R18 分支运行浏览器工作台的方法。使用源码模式无需安装桌面版。默认走 TypeScript 路径，构建原生模块后可启用 Rust 快速配置。
 
 使用 Bash、Git、Node.js 24.16 或更高版本以及 npm。这里启动浏览器工作台，页面顶部的 Windows 压缩包只适用于 Windows。建议先在用户主目录中用一个空目录试跑。
 
 ```bash
-mkdir -p "$HOME/vernier-r2"
-cd "$HOME/vernier-r2" &&
-git clone --single-branch --branch codex/vernier-r2-linux https://github.com/Apageoflove/vernier.git &&
+mkdir -p "$HOME/vernier-r18"
+cd "$HOME/vernier-r18" &&
+git clone --single-branch --branch codex/vernier-r18-linux https://github.com/Apageoflove/vernier.git &&
 cd vernier
 ```
 
@@ -63,16 +72,16 @@ pi="$PWD/../pi-agent/npm-global"
 mkdir -p "$pi" &&
 npm install --prefix "$pi" --install-strategy=nested --ignore-scripts --no-save --package-lock=false @earendil-works/pi-coding-agent@1.6.0 &&
 test -f "$pi/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js" &&
-HARNESS_DATA_ROOT="$HOME/vernier-r2/data" node src/cli.ts workbench
+HARNESS_DATA_ROOT="$HOME/vernier-r18/data" node src/cli.ts workbench
 ```
 
-在同一台电脑的浏览器里打开终端打印的本机地址。链接含有会话凭证，请勿转发。先确认页面能打开，再按需配置模型。按 `Ctrl+C` 停止服务。再次启动时在仓库目录运行 `HARNESS_DATA_ROOT="$HOME/vernier-r2/data" node src/cli.ts workbench`。
+在同一台电脑的浏览器里打开终端打印的本机地址。链接含有会话凭证，请勿转发。先确认页面能打开，再按需配置模型。按 `Ctrl+C` 停止服务。再次启动时在仓库目录运行 `HARNESS_DATA_ROOT="$HOME/vernier-r18/data" node src/cli.ts workbench`。
 
 用独立目录运行离线测试，检查 Bash 权限、需求记录、命令调度和用量统计。Linux 实机结果待验证。
 
 ```bash
 (
-  export HARNESS_DATA_ROOT="$HOME/vernier-r2/test-data"
+  export HARNESS_DATA_ROOT="$HOME/vernier-r18/test-data"
   export HARNESS_TRUTINA_OFFLINE=1 HARNESS_MAGPIE_URL=http://127.0.0.1:1
   export TMPDIR="$HARNESS_DATA_ROOT/tmp"
   mkdir -p "$TMPDIR" &&

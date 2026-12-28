@@ -1,5 +1,7 @@
 /** Distinguish directly parsed shell operations from commands that require process containment. */
 import { lexShell, type ShellDialect } from './shell-lex.ts';
+import { kernelFor } from './native-kernel.ts';
+const nativeKernel = kernelFor('shell');
 
 const directCommands = new Set([
   'echo', 'printf', 'pwd', 'ls', 'dir', 'cat', 'type', 'cd', 'pushd', 'popd', 'sleep',
@@ -10,8 +12,11 @@ const directCommands = new Set([
   'select-string', 'measure-object', 'git',
 ]);
 
+const nativePolicy = nativeKernel && new nativeKernel.ShellPolicy([...directCommands]);
+
 /** Dynamic syntax and unrecognized command heads have no trustworthy in-process write or network scope. */
 export function shellNeedsIsolation(command: string, dialect: ShellDialect): boolean {
+  if (nativePolicy) return nativePolicy.needsIsolation(command, dialect);
   const scan = lexShell(command, dialect);
   if (!scan.certain) return true;
   return scan.segments.some(({ words, operators }) => {

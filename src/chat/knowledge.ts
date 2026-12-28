@@ -6,6 +6,8 @@ import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readSync, readdir
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openBuckets } from './knowledge-buckets.ts';
+import { kernelFor } from './native-kernel.ts';
+import { parallelKeys } from './native-engine.ts';
 import { canonicalFile } from '../security/policy.ts';
 import { knowledgeTerms, MAX_KNOWLEDGE_BYTES, splitKnowledgeMarkdown } from './knowledge-markdown.ts';
 import { extractOriginalText, inspectOriginal, KnowledgeError, originalFormat, previewBytes, type OriginalFormat } from './knowledge-originals.ts';
@@ -871,6 +873,8 @@ export function openKnowledge(runtime: string, options: {
         if (closed) return indexed;
         if (result.length !== input.length) throw new Error('invalid embedding count');
         const vectors = result.map(item => normalizeVector(item, model.dimensions));
+        const signatures = vectors.length >= 16 ? await parallelKeys(vectors) : undefined;
+        if (closed) return indexed;
         indexed += transact(() => {
           const store = db.prepare('UPDATE sections SET vector_model=?,embedding=? WHERE id=? AND document_id=? AND version=?');
           const clear = db.prepare('DELETE FROM knowledge_windows WHERE section_id=?');
@@ -889,7 +893,7 @@ export function openKnowledge(runtime: string, options: {
               insert.run(part.id,w.start,w.end,i ? new Uint8Array(vectors[first+i]!.buffer) : null));
             buckets.replace(part,model,windows.map((window,i)=>({
               slot:windows.length === 1 ? -1 : window.start,vector:vectors[first+i]!,
-            })));
+            })),signatures?.slice(first,cursor));
             return count + 1;
           }, 0);
         });
@@ -1031,13 +1035,27 @@ export function openKnowledge(runtime: string, options: {
       const pool = semanticPool(), alignedNear=semanticPool();
       const rows = buckets.candidates(ids,model,focusVector ? [...queries,focusVector] : queries,
         exact ? [...ranked.keys()] : undefined);
-      for (const record of rows) {
+      // Buffer only the bounded shortlist after current-version and access checks.
+      const index = kernelFor('index');
+      const views = focusVector ? [...queries,focusVector] : queries;
+      const records = Array.from(rows);
+      const selected = records.filter(item => typeof item.document_id === 'string' && eligible.has(item.document_id)
+        && typeof item.id === 'string' && (!exact || ranked.has(item.id))
+        && item.vector instanceof Uint8Array && item.vector.byteLength === model.dimensions * 4);
+      const scoresByRow = new Map<typeof records[number],Float64Array>();
+      if (index && selected.length && views.length && views.length <= 16) {
+        const values = index.dotBatch(selected.map(item => item.vector as Uint8Array),views);
+        if (values.length !== selected.length * views.length) throw Error('Invalid vector batch result');
+        selected.forEach((item,offset) => scoresByRow.set(item,values.subarray(offset*views.length,(offset+1)*views.length)));
+      }
+      for (const record of records) {
         const {id,document_id:document,heading_path:heading,vector:bytes,start_offset:start,end_offset:end} = record;
         if (typeof id !== 'string' || typeof document !== 'string' || typeof heading !== 'string') continue;
         const row = eligible.get(document);
         if (!row || (exact && !ranked.has(id))) continue;
         if (!(bytes instanceof Uint8Array) || bytes.length !== model.dimensions * 4) { pendingVectors = true; continue; }
-        const scores = queries.map(vector => vectorSimilarity(bytes,vector));
+        const batch = scoresByRow.get(record);
+        const scores = queries.map((vector,position) => batch ? batch[position]! : vectorSimilarity(bytes,vector));
         const raw = Math.max(...scores);
         if (!Number.isFinite(raw) || raw > 1.001) { pendingVectors = true; continue; }
         const aligned = calibrate && evidence ? evidence.forward(bytes) : compare?.(bytes);
@@ -1045,7 +1063,7 @@ export function openKnowledge(runtime: string, options: {
         if (topic !== undefined) topics.set(row.sha,Math.max(topics.get(row.sha) ?? -1,topic));
         const similarity = aligned ? Math.max(raw,...aligned.corrected.slice(0,queries.length)) : raw;
         if (!interaction && !calibrate && similarity < minimum) continue;
-        const focus = focusVector && vectorSimilarity(bytes,focusVector);
+        const focus = focusVector && (batch ? batch[queries.length] : vectorSimilarity(bytes,focusVector));
         const span = typeof start === 'number' && typeof end === 'number' ? {start,end} : undefined;
         const candidate = {id,document,heading,similarity,focus,span,topic,subject:aligned?.subject,background:aligned?.background};
         // The cross-encoder owns admission. Never discard a hard positive at the old cosine gate.

@@ -1,6 +1,8 @@
 /** Durable, opt-in hard limits for an operator-approved batch shared by all dispatchers. */
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { kernelFor } from './native-kernel.ts';
+const nativeKernel = kernelFor('budget');
 
 type Amounts = { requests:number; tokens:number; microUSD:number };
 export type RequestGrant = Amounts & {
@@ -131,7 +133,10 @@ export function createRequestLedger(db:DatabaseSync, approval:RequestGrant, now:
       }
     }
     const debit = { ...request,requests:1 };
-    if (units.some(k => debit[k] > grant[k]-spent[k]-held[k]-(request.stage === 'main' ? 0 : main[k]))) {
+    const denied = nativeKernel
+      ? nativeKernel.permitsDebit(grant, main, spent, held, debit, request.stage === 'main') !== true
+      : units.some(k => debit[k] > grant[k]-spent[k]-held[k]-(request.stage === 'main' ? 0 : main[k]));
+    if (denied) {
       throw new Error('任务已达到共享限额');
     }
     return time;
@@ -160,17 +165,32 @@ export function createRequestLedger(db:DatabaseSync, approval:RequestGrant, now:
       const row = db.prepare('SELECT * FROM request_charges WHERE grant_id=? AND request_id=?').get(id,key);
       if (!row) throw new Error('未找到预留');
       const receipt = createHash('sha256').update(JSON.stringify([actual?.model,actual?.tokens,actual?.microUSD])).digest('hex');
-      if (row.receipt === receipt) return 'duplicate';
-      const conservative=grant.unknownCost==='ceiling' && String(row.receipt).startsWith('cap:');
-      if (row.receipt && !conservative) throw new Error('请求回执冲突');
-      if(actual===null && grant.unknownCost==='ceiling'){
-        if(conservative)return 'duplicate';
+      const capped = String(row.receipt).startsWith('cap:');
+      const conservative = grant.unknownCost === 'ceiling' && capped;
+      const classify = () => {
+        if (nativeKernel) return nativeKernel.receiptOutcome({
+          previous: !!row.receipt, same: row.receipt === receipt, capped, allowCeiling: grant.unknownCost === 'ceiling',
+          missing: actual === null, modelMatches: actual?.model === row.model, measured: meter,
+          reservedTokens: Number(row.tokens), reservedMicros: Number(row.microUSD),
+          tokens: typeof actual?.tokens === 'number' ? actual.tokens : NaN,
+          micros: typeof actual?.microUSD === 'number' ? actual.microUSD : NaN,
+        });
+        if (row.receipt === receipt) return 'duplicate';
+        if (row.receipt && !conservative) return 'conflict';
+        if (actual === null && grant.unknownCost === 'ceiling') return conservative ? 'duplicate' : 'ceiling';
+        if (!actual || actual.model !== row.model || !integer(actual.tokens,1) || !integer(actual.microUSD)
+          || (!meter && (actual.tokens > Number(row.tokens) || actual.microUSD > Number(row.microUSD)))) return 'frozen';
+        return 'settled';
+      };
+      const outcome = classify();
+      if (outcome === 'duplicate') return 'duplicate';
+      if (outcome === 'conflict') throw new Error('请求回执冲突');
+      if (outcome === 'ceiling') {
         db.prepare(`UPDATE request_charges SET receipt='cap:unconfirmed',settled_tokens=tokens,
           settled_microUSD=microUSD WHERE grant_id=? AND request_id=?`).run(id,key);
         return 'ceiling';
       }
-      if (!actual || actual.model !== row.model || !integer(actual.tokens,1) || !integer(actual.microUSD)
-        || (!meter && (actual.tokens > Number(row.tokens) || actual.microUSD > Number(row.microUSD)))) {
+      if (outcome !== 'settled' || !actual) {
         db.prepare('UPDATE request_limits SET frozen=1 WHERE id=?').run(id);
         db.prepare('UPDATE request_charges SET receipt=?,settled_tokens=NULL,settled_microUSD=NULL WHERE request_id=?').run(receipt,key);
         return 'frozen';
