@@ -17,6 +17,10 @@ type Route = {
 
 interface Kernel {
   KERNEL_ABI: number;
+  continuationOffsets(body:string): [number, number];
+  memoryBuckets(vector:Float32Array): number[];
+  memorySimilarity(query:Float32Array,rows:readonly Float32Array[]): number;
+  continuationSplice(body:string,chunk:string,child:boolean): number | null;
   contextKeep(header:string, turns:string[], budget:number):number;
   estimateTokens(text:string):number;
   SearchIndex: new (width: number) => {project(batch: readonly Float32Array[]): Uint32Array};
@@ -57,7 +61,8 @@ function loadKernel(): Readonly<Kernel> | undefined {
   if (!enabled.size) return;
   const binding: Kernel = createRequire(import.meta.url)('../../rust/target/vernier_node.node');
   const required = ['ShellPolicy', 'forecast', 'forecastPeers', 'settlement', 'permitsDebit', 'receiptOutcome',
-    'selectRoute', 'PassageScorer', 'SearchIndex','dotBatch','contextKeep','estimateTokens'] as const;
+    'selectRoute', 'PassageScorer', 'SearchIndex','dotBatch','contextKeep','estimateTokens',
+    'continuationOffsets','continuationSplice','memoryBuckets','memorySimilarity'] as const;
   if (binding.KERNEL_ABI !== 2 || required.some(name => typeof binding[name] !== 'function')) {
     throw new Error('Rust 内核版本不匹配，请按当前平台重新构建原生模块，参见 rust/NOTES.txt');
   }

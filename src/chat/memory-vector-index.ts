@@ -1,6 +1,7 @@
 /** Bounded semantic candidate lookup in the current grant's existing SQLite FTS database. */
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { kernelFor } from './native-kernel.ts';
 import type { MemoryEntry, ActiveMemoryTopic } from './memory-files.ts';
 import { statedConstraint, type MemoryEncoder } from './memory-retrieval.ts';
 
@@ -16,6 +17,8 @@ function fingerprint(text: string) { return createHash('sha256').update(text).di
 
 /** A signed dominant coordinate and three independent six-bit random-hyperplane hashes. */
 function buckets(vector: Float32Array) {
+  const native=kernelFor('index');
+  if (native) return native.memoryBuckets(vector);
   let dominant = 0;
   for (let i = 1; i < vector.length; i++) if (Math.abs(vector[i]!) > Math.abs(vector[dominant]!)) dominant = i;
   const result = [dominant * 2 + Number(vector[dominant]! < 0)];
@@ -105,6 +108,8 @@ export function probeMemoryVectors(db: DatabaseSync, capability: string, query: 
 
 /** Coarse cosine ordering only proposes candidates. The established calibrated ranker decides admission. */
 function similarity(query: Float32Array, vectors: readonly Float32Array[]) {
+  const native=kernelFor('index');
+  if (native) return native.memorySimilarity(query,vectors);
   return Math.max(...vectors.map(vector => vector.reduce((sum, value, i) => sum + query[i]! * value, 0)));
 }
 

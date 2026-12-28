@@ -2,13 +2,19 @@
 
 适用于 Linux 和 Windows 的本地编程工作台。你可以在一段对话里推进任务，查看每轮文件差异和用量，在任务图中回到较早的步骤，并在核对快照后撤销改动。
 
-**[下载 Windows x64 预览版 R17](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip)** · [SHA-256](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip.sha256) · [发行说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows) · [稳定版下载](https://github.com/Apageoflove/vernier/releases/latest)
+**[Windows x64 预览版与校验文件](https://github.com/Apageoflove/vernier/releases)** · [R17 旧版](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows) · [稳定版下载](https://github.com/Apageoflove/vernier/releases/latest)
+
+## Windows R18.1
+
+- 明确要求新建一个文件时，工作台会核对写入工具的成功记录和实际文件内容。指定内容、额外测试和其他交付要求仍需逐项核验。
+- 长对话裁剪、分段续写和记忆向量计算使用 Rust 加速。退出托盘后用 `VERNIER.exe --vernier-typescript` 可单次切回 TypeScript。
+- 升级前请退出旧版并备份实际数据目录。解压到新目录，保留旧版作为回退。新目录使用独立数据，在设置中核对路径。不要同时打开使用同一数据目录的两个版本。
 
 [完整架构与验收手册](docs/architecture.md) · [版本边界](docs/release-r17.md) · [开发指南](docs/trutina-current-guide.md) · [离线评测](scripts/eval/README.md) · [反馈问题](https://github.com/Apageoflove/vernier/issues)
 
-## Linux R18 测试版
+## Linux R18.1 测试版
 
-[Linux x64 下载与更新说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.16-r18-linux) · [Rust 构建步骤](rust/NOTES.txt) · [工作台操作说明](docs/trutina-current-guide.md)
+[Linux x64 下载与更新说明](https://github.com/Apageoflove/vernier/releases/tag/v0.1.17-r18.1-linux) · [Rust 构建步骤](rust/NOTES.txt) · [工作台操作说明](docs/trutina-current-guide.md)
 
 - 在会话菜单中选择「在新会话中接续」，核对目标、修正、错误和检查记录。接续资料单独保存，确认后再发送。也可复制会话 ID 或导出文字。
 - 在聊天中选中文字，或在图片预览中框选多处，添加意见并写入草稿。结束后默认收起运行过程。暂停卡片列出原因，点击验收状态可查看判断依据。
@@ -26,7 +32,7 @@
 
 ## 快速开始
 
-1. 下载 `VERNIER-Windows-x64-R17.zip` 并核对同名 SHA-256 文件，将整个压缩包解压到可写目录。建议使用短路径，例如 `D:\Apps`。
+1. 下载 `VERNIER-Windows-x64-R18.1.zip` 并核对同名 SHA-256 文件，将整个压缩包解压到可写目录。建议使用短路径，例如 `D:\Apps`。
 2. 双击 `VERNIER.exe`。保留同目录下的 DLL 和 `resources` 文件夹。
 3. 点击左下角的设置按钮，进入 **模型 → 自定义服务商**。添加服务地址，按需填写 API Key，选择默认模型。
 4. 点击 **选择项目文件夹**，打开本地项目并新建对话。

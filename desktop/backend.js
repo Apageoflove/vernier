@@ -186,7 +186,20 @@ class BackendManager extends EventEmitter {
 
   args() {
     const preload = this.moduleSeal() ? ['--import', require('node:url').pathToFileURL(path.join(path.dirname(this.cliPath), 'snapshot-modules.mjs')).href] : [];
-    return ['--disable-warning=ExperimentalWarning', ...preload, this.cliPath, '--runtime', this.runtime, 'workbench'];
+    // Only the packaged Windows shell carries these hashes. Leave development and other packages unchanged.
+    const pins = require('./package.json').vernierNative;
+    const native = [];
+    if (this.platform === 'win32' && pins !== undefined && !process.argv.includes('--vernier-typescript')) {
+      const root = path.dirname(path.dirname(this.cliPath));
+      for (const file of ['rust/target/vernier_node.node', 'rust/target/release/vernier-engine.exe', 'rust/boot.mjs']) {
+        const bytes = fs.readFileSync(path.join(root, file));
+        if (require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== pins?.[file]) {
+          throw new Error('Native build mismatch: ' + file);
+        }
+      }
+      native.push('--conditions=vernier-rust-fast', '--import', require('node:url').pathToFileURL(path.join(root, 'rust/boot.mjs')).href);
+    }
+    return ['--disable-warning=ExperimentalWarning', ...native, ...preload, this.cliPath, '--runtime', this.runtime, 'workbench'];
   }
 
   env() {
