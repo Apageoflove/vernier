@@ -1,3 +1,5 @@
+import { kernelFor } from './native-kernel.ts';
+
 /**
  * C5: the 50% handoff nudge.
  *
@@ -26,6 +28,11 @@ export function decideHandoff(usage: {contextTokens: number | null; contextWindo
   lastDelivered: HandoffMark | null | undefined): HandoffMark | null {
   if (!usage) return null;
   const {contextTokens, contextWindow} = usage;
+  const native=kernelFor('context');
+  if (native && typeof contextTokens==='number' && typeof contextWindow==='number') {
+    return native.handoffDue(contextTokens,contextWindow,lastDelivered?.contextTokens,lastDelivered?.contextWindow)
+      ? {contextTokens,contextWindow} : null;
+  }
   if (contextTokens === null || contextWindow === null || !(contextWindow > 0) || !(contextTokens >= 0)) return null;
   if (contextTokens / contextWindow < HANDOFF_AT) return null;
   if (lastDelivered && lastDelivered.contextWindow === contextWindow
