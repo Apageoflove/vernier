@@ -1225,6 +1225,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2902,8 +2904,10 @@ name = "vernier-native"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "base64",
  "eframe",
  "getrandom",
+ "image",
  "reqwest",
  "rusqlite",
  "serde",

@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+#[cfg(feature = "desktop")]
+pub mod annotation;
 pub mod db;
 pub mod files;
 pub mod gateway;
+pub mod lease;
 #[cfg(feature = "desktop")]
 pub mod ui;
 

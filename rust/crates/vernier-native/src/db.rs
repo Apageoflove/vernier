@@ -56,10 +56,12 @@ impl Store {
         );
         let path = home.join("vernier-native.sqlite3");
         ensure!(!path.is_symlink(), "不支持链接数据库");
-        Self::connect(
+        let store = Self::connect(
             Connection::open(path)?,
             root.to_str().context("需要 UTF-8 项目路径")?,
-        )
+        )?;
+        store.recover()?;
+        Ok(store)
     }
     fn connect(db: Connection, project: &str) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(3))?;

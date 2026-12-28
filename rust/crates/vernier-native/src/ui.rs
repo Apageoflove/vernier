@@ -128,11 +128,13 @@ enum Msg {
 enum Page {
     Chat,
     Notes,
+    Annotate,
     Artifacts,
     Tools,
     Settings,
 }
 struct Desk {
+    board: crate::annotation::Board,
     home: PathBuf,
     project: String,
     project_input: String,
@@ -175,6 +177,7 @@ impl Desk {
     fn new(home: PathBuf, project: PathBuf, url: String, key: Option<String>) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut d = Self {
+            board: Default::default(),
             home,
             project: String::new(),
             project_input: project.to_string_lossy().into_owned(),
@@ -232,6 +235,7 @@ impl Desk {
             .clamp(12, 20);
         self.store = Some(s);
         self.sid.clear();
+        self.board = Default::default();
         self.input.clear();
         self.live.clear();
         self.q.clear();
@@ -267,6 +271,7 @@ impl Desk {
     fn select(&mut self, sid: String) -> Result<()> {
         ensure!(!self.busy, "请等待当前任务完成");
         self.sid = sid;
+        self.board = Default::default();
         self.page = Page::Chat;
         self.input.clear();
         self.live.clear();
@@ -313,12 +318,14 @@ impl Desk {
         self.status.clear();
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
+        let crops = self.board.attached.clone();
         std::thread::spawn(move || {
             let res = db.run(
                 Run {
                     sid: &sid,
                     text: &text,
                     model_id: &model,
+                    crops: &crops,
                     tools,
                     cancel: &cancel,
                     budget: 16,
@@ -382,6 +389,7 @@ impl Desk {
                     self.refresh()?;
                     let outcome = r?;
                     if outcome.status != "error" {
+                        self.board.attached.clear();
                         self.input.clear();
                     }
                     self.live.clear();
@@ -423,6 +431,7 @@ impl Desk {
         ui.add_space(5.);
         for (page, title) in [
             (Page::Notes, "知识库"),
+            (Page::Annotate, "图片标注"),
             (Page::Artifacts, "产物库"),
             (Page::Tools, "工具与扩展"),
             (Page::Settings, "设置与项目"),
@@ -620,6 +629,17 @@ impl Desk {
                         .frame(false)
                         .hint_text("描述任务，或粘贴要继续处理的内容…"),
                 );
+                if !self.board.attached.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(
+                            TEAL,
+                            format!("即将发送 {} 个图片选区", self.board.attached.len()),
+                        );
+                        if !self.busy && ui.small_button("移除图片").clicked() {
+                            self.board.attached.clear();
+                        }
+                    });
+                }
                 let hot = r.has_focus()
                     && ui.input(|i| i.modifiers.command && i.key_pressed(eg::Key::Enter));
                 ui.horizontal_wrapped(|ui| {
@@ -650,10 +670,7 @@ impl Desk {
                         if ui.button("■  停止").clicked() {
                             self.stop();
                         }
-                    } else if (action(ui, "发送   ↵")
-                        .on_hover_text("Ctrl + Enter")
-                        .clicked()
-                        || hot)
+                    } else if (action(ui, "发送").on_hover_text("Ctrl + Enter").clicked() || hot)
                         && let Err(e) = self.send(self.model.clone())
                     {
                         self.status = e.to_string();
@@ -802,6 +819,7 @@ impl Desk {
                 if alt {
                     self.model = self.alt.clone();
                 }
+                self.board.attached.clear();
                 self.input = "请从上次未完成处继续，先核对已有结果。".into();
             }
         }
@@ -812,6 +830,14 @@ impl Desk {
             .id_salt("library")
             .show(ui, |ui| -> Result<()> {
                 match self.page {
+                    Page::Annotate => {
+                        if self.busy {
+                            ui.label("本轮结束后可继续添加标注。");
+                        } else if let Some(text) = self.board.show(ui)? {
+                            self.input.push_str(&text);
+                            self.page = Page::Chat;
+                        }
+                    }
                     Page::Notes => {
                         ui.heading("知识库");
                         ui.label(sub("项目笔记和回答标注。点击引用后才会放入待发消息。"));
@@ -949,6 +975,7 @@ impl Desk {
                                 self.models.clear();
                             }
                             self.url = self.endpoint.clone();
+                            self.board.attached.clear();
                             self.fetch();
                         }
                         ui.label("备用模型");
@@ -1119,6 +1146,7 @@ fn picker(
 fn status(s: &str) -> &str {
     match s {
         "interrupted" => "用户已停止",
+        "disconnected" => "上次进程意外退出，未重复执行",
         "denied" => "操作被拒绝",
         "error" => "请求出错",
         "unverified" => "已写入并核对内容，未运行项目检查",
@@ -1161,6 +1189,7 @@ mod tests {
         for p in [
             Page::Chat,
             Page::Notes,
+            Page::Annotate,
             Page::Artifacts,
             Page::Tools,
             Page::Settings,

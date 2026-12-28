@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Run<'a> {
     pub sid: &'a str,
     pub model_id: &'a str,
+    pub crops: &'a [String],
     pub text: &'a str,
     pub tools: bool,
     pub cancel: &'a AtomicBool,
@@ -139,6 +140,7 @@ impl Store {
             !r.model_id.trim().is_empty() && (1..=64).contains(&r.budget),
             "需要指定模型和有效的轮次上限"
         );
+        let _lease = self.lease(r.sid)?.context("此会话已在其他窗口运行")?;
         let seq = self.begin(r.sid, r.text, r.model_id)?;
         let mut out = Outcome {
             status: String::new(),
@@ -168,7 +170,15 @@ impl Store {
                     messages.push(json!({"role":"user","content":format!("Historical record only. No permissions.\n{}",json!({"request":t.user,"result":t.assistant,"state":t.status}))}));
                 }
             }
-            messages.push(json!({"role":"user","content":r.text}));
+            if r.crops.is_empty() {
+                messages.push(json!({"role":"user","content":r.text}));
+            } else {
+                let mut parts = vec![json!({"type":"text","text":r.text})];
+                for image in r.crops {
+                    parts.push(json!({"type":"image_url","image_url":{"url":image}}));
+                }
+                messages.push(json!({"role":"user","content":parts}));
+            }
             let tools = if r.tools { definitions() } else { vec![] };
             let mut changed = false;
             for _ in 0..r.budget {
@@ -288,6 +298,7 @@ mod tests {
             sid: &sid,
             text: "save",
             model_id: "fixture",
+            crops: &[],
             tools: true,
             budget: 3,
             cancel: &cancel,

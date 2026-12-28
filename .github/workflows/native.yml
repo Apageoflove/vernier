@@ -29,6 +29,7 @@ jobs:
           cargo fmt -p vernier-native -- --check
           cargo test --locked --release --workspace --exclude vernier-node
           cargo build --locked --release -p vernier-native
+          cargo build --locked --release -p vernier-native --example window_fixture
           cp target/release/vernier target/vernier-desktop
           cargo build --locked --release -p vernier-native --no-default-features
       - name: Assemble standalone application
@@ -61,7 +62,14 @@ jobs:
           PATH='' "$APP" notes | grep -F '原生运行'
           timeout 60s xvfb-run -a -s "-screen 0 1440x900x24" bash -eu <<'DISPLAY_TEST'
           openbox > /dev/null 2>&1 &
-          sleep 1
+          VERNIER_WINDOW_FIXTURE="$RUNNER_TEMP" rust/target/release/examples/window_fixture &
+          fixture=$!
+          for i in {1..50}; do
+            test -s "$RUNNER_TEMP/gateway.txt" && break
+            sleep 0.1
+          done
+          VERNIER_BASE_URL=$(cat "$RUNNER_TEMP/gateway.txt")
+          export VERNIER_BASE_URL
           for n in 1 2; do
             PATH='' "$APP" gui &
             pid=$!
@@ -73,6 +81,19 @@ jobs:
             kill -0 "$pid"
             import -window "$window" "native-$n.png"
             test "$(identify -format '%k' "native-$n.png")" -gt 40
+            if [ "$n" -eq 1 ]; then
+              xdotool mousemove --window "$window" 471 643 click 1
+              xdotool type --delay 65 'native-window-test'
+              sleep 0.5
+              xdotool key ctrl+Return
+              sleep 2
+              sid=$("$APP-cli" sessions | head -1 | cut -f1)
+              test -n "$sid"
+              "$APP-cli" show "$sid" | grep -F 'Rust 原生窗口已收到测试消息'
+              wait "$fixture"
+            else
+              "$APP-cli" show "$sid" | grep -F 'native-window-test'
+            fi
             xdotool key alt+F4
             wait "$pid"
             trap - EXIT

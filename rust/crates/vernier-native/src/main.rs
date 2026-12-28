@@ -130,6 +130,7 @@ fn main() -> Result<()> {
                 sid: &sid,
                 text,
                 model_id,
+                crops: &[],
                 budget: 16,
                 cancel: &AtomicBool::new(false),
                 tools,
