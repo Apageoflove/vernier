@@ -1,0 +1,50 @@
+name: R18 Linux download tests
+on:
+  push:
+    branches: [codex/vernier-r18-linux-qa]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, format: portable}
+          - {os: ubuntu-24.04, format: installed}
+          - {os: ubuntu-24.04, format: browser}
+          - {os: ubuntu-22.04, format: appimage}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      KIND: ${{ matrix.format }}
+      RELEASE: https://github.com/Apageoflove/vernier/releases/download/v0.1.16-r18-linux
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+      - name: Validate the published download and install test driver
+        run: |
+          cd "$RUNNER_TEMP"
+          case "$KIND" in
+            installed) name=VERNIER-Linux-amd64.deb ;;
+            appimage) name=VERNIER-Linux-x64.AppImage ;;
+            *) name=VERNIER-Linux-x64.tar.gz ;;
+          esac
+          curl -fsSL --connect-timeout 10 --max-time 140 --retry 2 "$RELEASE/$name" -o "$name"
+          grep "  $name$" "$GITHUB_WORKSPACE/.github/qa-linux/SHA256SUMS" | sha256sum -c -
+          case "$KIND" in
+            installed) sudo apt-get -y --no-install-recommends install "./$name" ;;
+            appimage) chmod +x "$name" ;;
+            *) tar xzf "$name"; grep -Fx 981671d6287290097aef142fa3923c74fc79b551 VERNIER/REVISION ;;
+          esac
+          cp "$GITHUB_WORKSPACE/.github/qa-linux/acceptance.mjs" .
+          npm install --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.0
+      - name: Exercise installed files with an isolated local protocol fixture
+        run: |
+          cd "$RUNNER_TEMP"
+          timeout 300 xvfb-run -a node acceptance.mjs "$KIND"
