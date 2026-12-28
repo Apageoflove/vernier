@@ -1,4 +1,4 @@
-name: R18 Linux download tests
+name: R18.1 Linux download tests
 on:
   push:
     branches: [codex/vernier-r18-linux-qa]
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 12
     env:
       KIND: ${{ matrix.format }}
-      RELEASE: https://github.com/Apageoflove/vernier/releases/download/v0.1.16-r18-linux
+      RELEASE: https://github.com/Apageoflove/vernier/releases/download/v0.1.17-r18.1-linux
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -40,7 +40,7 @@ jobs:
           case "$KIND" in
             installed) sudo apt-get -y --no-install-recommends install "./$name" ;;
             appimage) chmod +x "$name" ;;
-            *) tar xzf "$name"; grep -Fx 981671d6287290097aef142fa3923c74fc79b551 VERNIER/REVISION ;;
+            *) tar xzf "$name"; grep -Fx b1009120186754ed8a126f92a252d9f25701de77 VERNIER/REVISION ;;
           esac
           cp "$GITHUB_WORKSPACE/.github/qa-linux/acceptance.mjs" .
           npm install --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.0

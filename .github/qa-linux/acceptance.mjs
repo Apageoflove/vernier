@@ -25,7 +25,7 @@ let phase='hello',alreadyCalled=false;
 const server=createServer(async(req,res)=>{
   if(req.method==='GET' && req.url==='/v1/models'){
     res.writeHead(200,{'content-type':'application/json'});
-    return res.end(JSON.stringify({data:[{id:modelId,tool_call:true,context_window:64000,max_output_tokens:4096}]}));
+    return res.end(JSON.stringify({data:[{id:modelId,modalities:{input:["text","image"],output:["text"]},tool_call:true,context_window:64000,max_output_tokens:4096}]}));
   }
   if(req.method!=='POST' || req.url!=='/v1/chat/completions')return res.writeHead(404).end();
   let raw='';for await(const chunk of req)raw+=chunk;
@@ -190,12 +190,31 @@ try{
       assert.ok(t.blocks.some(b=>b.kind==='approval' && b.decision==='deny'));
     }else{
       if(mode==='write'){
+        assert.equal(t.assessment?.verification,'verified');
         assert.ok(approvals>0);assert.equal(readFileSync(destination,'utf8').trim(),expected);
       }
       if(mode==='read')assert.ok(seen.some(r=>r.read),'reader did not receive on-disk nonce');
       if(mode==='shell')assert.ok(seen.some(r=>r.echo),'shell output absent');
       assert.ok(t.blocks.some(b=>b.kind==='tool' && b.status==='done'));
     }
+  });
+  await probe('manual local provider, explicit endpoint and model',async()=>{
+    phase='manual';
+    const id=await page.evaluate(async({project,gateway,modelId})=>{
+      await H.api.saveProvider({id:'loopback',name:'QA manual',template:'custom',api:'openai-completions',
+        baseUrl:gateway+'/v1',enabled:true,apiKey:'',headers:{},
+        models:[{id:modelId,toolCall:true,contextWindow:64000,maxOutputTokens:4096}]});
+      const convo=await H.api.createConversation({project,permission:'ask',title:'Manual',modelId:'custom:loopback/'+modelId});
+      await H.api.send(convo.id,{text:'Manual service test'});
+      return convo.id;
+    },{project,gateway,modelId});
+    const turn=await until(async()=>{
+      const t=(await snapshot(id)).turns.at(-1);
+      if(t && t.status!=='running')return t;
+    },'manual provider');
+    assert.equal(turn.modelId,'custom:loopback/'+modelId);
+    assert.equal(turn.status,'done');
+    assert.ok(turn.blocks.some(b=>b.kind==='text' && b.text.includes('LINUX_RESULT_MANUAL')));
   });
   await close();
   await boot();
@@ -207,6 +226,71 @@ try{
     await page.evaluate(id=>H.actions.open(id),firstId);
     await page.locator('#chat').getByText('LINUX_RESULT_HELLO',{exact:true}).first().waitFor();
     assert.equal(readFileSync(destination,'utf8').trim(),expected);
+  });
+  const clicks=async s=>page.locator(s).first().click();
+  const draft=async()=>page.locator('#input').inputValue();
+  await probe('knowledge navigation, usage, timeline and artifact library',async()=>{
+    await clicks('#btn-knowledge');await page.locator('#knowledge-view .vault-home').waitFor();
+    await page.evaluate(()=>H.automation.showChat());
+    await clicks('#btn-plugins');await clicks('[data-session-app=tokens]');
+    assert.ok(await page.locator('.session-sheet progress').count());
+    await clicks('[data-session-app=trajectory]');
+    assert.equal(await page.locator('.session-line').count(),1);
+    await clicks('[data-session-app=revisions]');
+    await page.evaluate(()=>H.automation.showChat());
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('trutina-library',{detail:{mode:'library',conversationId:H.state.currentId}})));
+    await page.locator('dialog.ip-library[open]').waitFor();
+    await page.locator('dialog.ip-library header button').last().click();await page.locator('.ip-library').waitFor({state:'hidden'});
+  });
+  await probe('documented session menu and handoff preview',async()=>{
+    await page.evaluate(id=>H.actions.open(id),firstId);
+    const current=page.locator('.conv.active[data-id]').first();
+    await current.hover();
+    await current.locator('.conv-more').click();
+    assert.ok(await page.getByRole('menuitem',{name:/复制会话 ID/}).isVisible());
+    await page.getByRole('menuitem',{name:/在新会话中接续/}).click();
+    const text=await page.locator('.handoff-text').inputValue();
+    assert.ok(text.includes('ORIGINAL_ORANGE_18') && text.includes('接续位置'));
+    await page.keyboard.press('Escape');
+    await page.locator('dialog.modal[open]').waitFor({state:'hidden'});
+  });
+  await probe('theme picker and two annotations with undo',async()=>{
+    await clicks('#btn-font');
+    const sel=page.locator('.type-exact');await sel.waitFor();
+    console.log('picker',await sel.evaluate(e=>[getComputedStyle(e).appearance,getComputedStyle(e,'::picker(select)').appearance]));
+    assert.equal(await sel.evaluate(e=>getComputedStyle(e,'::picker(select)').appearance),'base-select');
+    await sel.click();
+    await page.keyboard.press('Escape');await page.keyboard.press('Escape');
+    await page.evaluate(()=>H.composer.setText('保留既有草稿'));
+    const item=page.locator('#chat .turn .user-text').last();
+    await item.scrollIntoViewIfNeeded();
+    await item.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);});
+    await clicks('.quote-action');
+    await page.locator('.note-field').fill('按此约束继续调整');
+    await page.getByRole('button',{name:'加入草稿'}).click();
+    assert.match(await draft(),/保留既有草稿\n【标注 1】[\s\S]*按此约束继续调整/);
+    await page.evaluate(()=>{
+      const canvas=document.createElement('canvas');canvas.width=720;canvas.height=440;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#171e2e';ctx.fillRect(0,0,720,440);
+      ctx.fillStyle='#27334a';ctx.fillRect(32,42,656,348);ctx.fillStyle='#fff';ctx.font='24px Microsoft YaHei';ctx.fillText('VERNIER   /   知识库',70,100);
+      ctx.fillStyle='#a7bbdc';ctx.fillText('当前项目与全部文档',70,164);ctx.fillStyle='#0f1726';ctx.fillRect(70,215,490,55);
+      ctx.fillStyle='#dedfeb';ctx.fillText('检索文档…',90,250);
+      H.lightbox([{kind:'image',name:'标注示例.png',src:canvas.toDataURL()}]);
+    });
+    await clicks('.lightbox-annotate');
+    const canvas=page.locator('.note-studio canvas');await canvas.waitFor();const b=await canvas.boundingBox();
+    for(const dy of [.18,.43]){
+      await page.mouse.move(b.x+50,b.y+dy*b.height);
+      await page.mouse.down();await page.mouse.move(b.x+b.width*.70,b.y+(dy+.21)*b.height,{steps:8});await page.mouse.up();
+      await page.locator('.region-list textarea').last().fill(dy===.18?'标题和说明之间缩小间距':'搜索框加宽并与右侧对齐');
+    }
+    assert.equal(await page.locator('.region-list textarea').count(),2);
+    await page.getByRole('button',{name:'撤销上一处'}).click();
+    assert.equal(await page.locator('.region-list textarea').count(),1);
+    await page.getByRole('button',{name:'加入草稿'}).click();
+    await page.locator('.note-studio').waitFor({state:'hidden'});
+    assert.ok((await draft()).includes('【标注 2】')&&!(await draft()).includes('搜索框加宽'));
+    assert.ok(await page.locator('.att-thumb,.att-bar-btn').count());
   });
   await close();
   console.log('page errors',errors.length,errors.slice(0,3));
