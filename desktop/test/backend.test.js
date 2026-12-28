@@ -11,6 +11,42 @@ const { BackendManager, parseReadyLine, redact, backoffDelay } = require('../bac
 
 const fake = path.join(__dirname, '..', 'dev', 'fake-backend.js');
 
+test('Windows native profile checks every packaged file before launch and allows explicit fallback', (t) => {
+  const pkg = require('../package.json');
+  const saved = process.argv;
+  const original = pkg.vernierNative;
+  t.after(() => {
+    process.argv = saved;
+    if (original === undefined) delete pkg.vernierNative;
+    else pkg.vernierNative = original;
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-args-'));
+  const manager = new BackendManager({ execPath: 'x', cliPath: path.join(root, 'src', 'cli.ts'), dataRoot: root, platform: 'win32' });
+  const standard = manager.args();
+  const files = ['rust/target/vernier_node.node', 'rust/target/release/vernier-engine.exe', 'rust/boot.mjs'];
+  const pins = {};
+  for (const file of files) {
+    const dest = path.join(root, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, file);
+    pins[file] = require('node:crypto').createHash('sha256').update(file).digest('hex');
+  }
+  pkg.vernierNative = pins;
+  assert.deepEqual(manager.args().slice(1, 4), ['--conditions=vernier-rust-fast', '--import',
+    require('node:url').pathToFileURL(path.join(root, 'rust/boot.mjs')).href]);
+  for (const file of files) {
+    pkg.vernierNative = { ...pins, [file]: undefined };
+    assert.throws(() => manager.args(), /Native build mismatch/);
+    pkg.vernierNative = pins;
+    fs.writeFileSync(path.join(root, file), 'different');
+    assert.throws(() => manager.args(), /Native build mismatch/);
+    fs.writeFileSync(path.join(root, file), file);
+  }
+  pkg.vernierNative = {};
+  process.argv = [...saved, '--vernier-typescript'];
+  assert.deepEqual(manager.args(), standard);
+});
+
 test('parseReadyLine accepts loopback http only', () => {
   assert.equal(parseReadyLine('HARNESS_READY http://127.0.0.1:5000/#key=abc'), 'http://127.0.0.1:5000/#key=abc');
   assert.equal(parseReadyLine('HARNESS_READY http://localhost:1/'), 'http://localhost:1/');

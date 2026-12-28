@@ -7,11 +7,12 @@
 //!
 //! The four exports have the same names and shapes as `src/chat/shell-lex.ts`.
 
-use napi::bindgen_prelude::Utf16String;
+use napi::bindgen_prelude::{Array, Utf16String};
 use napi_derive::napi;
 use vernier_shell_lex as core;
 pub mod alignment;
 pub mod budget;
+pub mod continuation;
 pub mod cost;
 pub mod index;
 pub mod routing;
@@ -20,9 +21,14 @@ pub mod routing;
 pub const KERNEL_ABI: u32 = 2;
 
 #[napi]
-pub fn context_keep(header: Utf16String, turns: Vec<Utf16String>, budget: f64) -> u32 {
-    vernier_kernel::context::keep(&header, turns.iter().map(|turn| &turn[..]), budget as usize)
-        as u32
+pub fn context_keep(header: Utf16String, turns: Array<'_>, budget: f64) -> napi::Result<u32> {
+    let sizes = (0..turns.len()).map(|i| {
+        let turn = turns
+            .get::<Utf16String>(i)?
+            .ok_or_else(|| napi::Error::from_reason("Missing context turn"))?;
+        Ok::<_, napi::Error>(vernier_kernel::context::bytes(&turn))
+    });
+    Ok(vernier_kernel::context::keep_sizes(&header, sizes, budget as usize)? as u32)
 }
 
 #[napi]

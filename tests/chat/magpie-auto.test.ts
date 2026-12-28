@@ -11,6 +11,7 @@ import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createChatStack} from '../../src/chat/index.ts';
+import {listenLoopback} from '../../src/workbench/server.ts';
 test('desktop Auto via real SDK follows live selections and tier changes, no request on empty selection', {timeout:30000},async t=>{
  const root=mkdtempSync(join(tmpRoot,'desktop-checked-'));
  const runtime=join(root,'runtime'),project=join(root,'project');
@@ -50,7 +51,8 @@ test('desktop Auto via real SDK follows live selections and tier changes, no req
     if(env[key]===undefined)delete process.env[key];else process.env[key]=env[key];
    }
  }});
- await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
+ // Windows can assign a port such as 2049 that Fetch refuses before sending a request.
+ await listenLoopback(server);
  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
  const host='127.0.0.1:'+addr.port;const origin='http://'+host;
  globalThis.fetch=async(input,init)=>{
