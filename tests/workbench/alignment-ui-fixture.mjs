@@ -15,11 +15,18 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
 export async function workbench(t, { turns = [], respond, legacy = false } = {}) {
   const env = process.env;
   const tmp = realpathSync(env.HARNESS_TEST_TMP);
-  assert.match(tmp, /^E:[\\/]/i);
-  for (const key of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(realpathSync(env[key]), tmp);
   const root = realpathSync(env.HARNESS_DATA_ROOT);
-  assert.match(root, /^E:[\\/]/i);
-  assert.equal(tmp.toLowerCase(), resolve(root, 'tmp').toLowerCase());
+  for (const key of ['TEMP', 'TMP', 'TMPDIR']) assert.equal(realpathSync(env[key]), tmp);
+  // Keep Windows on its designated drive. Linux CI uses only the canonical,
+  // per-job scratch folder, never a checkout or the runner's login profile.
+  if (process.platform === 'linux' && env.GITHUB_ACTIONS === 'true') {
+    assert.equal(root, resolve(realpathSync(env.RUNNER_TEMP), 'data'));
+    assert.equal(tmp, resolve(root, 'tmp'));
+  } else {
+    assert.match(tmp, /^E:[\\/]/i);
+    assert.match(root, /^E:[\\/]/i);
+    assert.equal(tmp.toLowerCase(), resolve(root, 'tmp').toLowerCase());
+  }
   assert.equal(env.HARNESS_PROTECT_SYSTEM_DRIVE, '1');
   assert.ok(env.HARNESS_LOCAL_UI_CHROMIUM && env.HARNESS_PLAYWRIGHT_ROOT);
   const stage = mkdtempSync(join(tmp, 'alignment-ui-'));

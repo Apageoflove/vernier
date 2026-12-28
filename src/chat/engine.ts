@@ -3421,8 +3421,13 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     const checkEnd=now();
     if (checkEnd!==checkStart) (run.turn.intervals??=[]).push({phase:'check',start:checkStart,end:checkEnd});
     if (!healthy()) return;
+    let verifiedFileRequest = false;
     if (run.delivery) {
       const verification = run.delivery.verify();
+      // The finalizer rechecks the digest and records the receipt. Asking the
+      // model to self-certify the same file now can duplicate the write.
+      verifiedFileRequest = !options.turnChecks && open.length === 1 && open[0]?.id === verification.singleReceipt &&
+        !run.turn.blocks.some(b => b.kind === 'subagent') && !loadSteerQueue(run.conversationId).length;
       const state = run.delivery.state;
       if (verification.blocked || blocked || state.legacyFollowUp || state.attempts) return;
       // Preserve B2 only for its original explicit, actionable handoff, under the existing budget guard.
@@ -3443,7 +3448,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if (open.length && open.every(item => item.status === 'blocked')) return;
     const claim = /^(?:已完成|都做完了|全部完成|done|completed|all set|finished)(?:[。.!！\s]|$)/imu.test(run.assistantText.trim());
     // File evidence has already been checked above. A success phrase alone cannot spend another file retry.
-    const ledgerCheck = outstanding(run) || (open.some(row=>!row.question) && claim && !run.delivery ? '仍有未验证的需求。请继续完成，或逐项说明阻塞原因。' : '');
+    const ledgerCheck = verifiedFileRequest ? '' : outstanding(run) || (open.some(row=>!row.question) && claim && !run.delivery ? '仍有未验证的需求。请继续完成，或逐项说明阻塞原因。' : '');
     const missing = run.turn.paragraphCoverage?.filter(r => !r.uncertainty && !coverageComplete(r));
     const coverageCheck = missing?.length ? missing.map(coverageReport).join('\n') + '\n请按原段号补交这些段落的校对正文。' : '';
     const actionCheck = actions.some(i => run.turn.deferredRequirements?.includes(i.id)) ? '请现在执行用户已要求且可执行的剩余步骤，并用 ledger_update 记录完成证据。遇到实际阻塞时说明原因并停下。' : '';
@@ -3584,7 +3589,7 @@ export function createChatEngine(options: ChatEngineOptions): ChatEngine {
     if (run.access === 'edit' && finalStatus === 'done') {
       if(run.delivery && !options.turnChecks && run.lastStopReason==='stop' && !run.completionBlockReason){
         const state=goals(run);
-        const actions=requirements.list(run.conversationId).filter(r=>r.turnId===turn.id && r.action &&
+        const actions=requirements.list(run.conversationId).filter(r=>r.turnId===turn.id &&
           (r.status==='open'||r.status==='in_progress'));
         if(state && actions.length && state.epoch===run.projectedEpoch && !state.conflicts.length){
           const proof=run.delivery.verify();
