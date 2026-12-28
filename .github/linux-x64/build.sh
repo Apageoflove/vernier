@@ -56,7 +56,7 @@ convert desktop/assets/icon.png -resize 512x512 "$deb/usr/share/icons/hicolor/51
 deps=$(node -p 'require("./desktop/electron-builder.config.cjs").deb.depends.join(", ")')
 cat > "$deb/DEBIAN/control" <<END
 Package: vernier-r18
-Version: 0.1.17~r18.1
+Version: 0.1.18~r19.1
 Section: devel
 Priority: optional
 Architecture: amd64
