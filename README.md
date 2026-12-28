@@ -6,9 +6,17 @@ VERNIER 是一款本地编程工作台。你可以在对话里追踪一项任务
 
 |平台|下载|说明|
 |---|---|---|
-|Windows x64 预览版 **R17 · 0.1.15**|[下载 ZIP](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip) · [SHA-256](https://github.com/Apageoflove/vernier/releases/download/v0.1.15-r17-windows/VERNIER-Windows-x64-R17.zip.sha256)|[发行记录](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows) · [对应源码](https://github.com/Apageoflove/vernier/tree/c77651ea4a5858b9961a29a4729e213c1575c980)|
+|Windows x64 预览版 **R18.1 · 0.1.18**|[下载 ZIP](https://github.com/Apageoflove/vernier/releases/download/v0.1.18-r18.1-windows/VERNIER-Windows-x64-R18.1.zip) · [SHA-256](https://github.com/Apageoflove/vernier/releases/download/v0.1.18-r18.1-windows/VERNIER-Windows-x64-R18.1.zip.sha256)|[发行记录](https://github.com/Apageoflove/vernier/releases/tag/v0.1.18-r18.1-windows) · [对应源码](https://github.com/Apageoflove/vernier/tree/6657e2fc67ff787627ebdbe42d345a6c86501829)|
 |Windows x64 稳定版|[下载 ZIP](https://github.com/Apageoflove/vernier/releases/latest/download/VERNIER-Windows-x64.zip)|[稳定版说明](https://github.com/Apageoflove/vernier/releases/latest) · 默认分支保留稳定版代码|
 |Linux x64 测试版 R2|[下载 tar.gz](https://github.com/Apageoflove/vernier/releases/download/v0.1.1-r2-linux/VERNIER-Linux-x64.tar.gz)|[安装和已知限制](https://github.com/Apageoflove/vernier/releases/tag/v0.1.1-r2-linux)|
+
+## Windows R18.1 更新
+
+在会话菜单中选择「在新会话中接续」，可以先核对目标、修正和检查记录，再继续工作。文字和图片都支持添加标注。简单的单文件写入会核对工具回执与实际文件，修正文件已保存却显示未完成的问题。
+
+Windows 预览版使用 Rust 加速长对话裁剪、分段续写和记忆向量计算。如需回退，请先从托盘退出，再运行 `VERNIER.exe --vernier-typescript`。升级前请备份实际数据目录，将完整 ZIP 解压到新目录。
+
+[本版验证结果和已知限制](https://github.com/Apageoflove/vernier/releases/tag/v0.1.18-r18.1-windows) · [源码审阅](https://github.com/Apageoflove/vernier/pull/15) · [下载旧版 R17](https://github.com/Apageoflove/vernier/releases/tag/v0.1.15-r17-windows)
 
 ## R17 更新
 
@@ -48,10 +56,10 @@ Auto 会检查服务商开放范围、额度和授权。跨来源接力、外部
 
 ## 从源码运行
 
-如需 R17，请使用下列命令检出发布标签，按 [R17 说明](https://github.com/Apageoflove/vernier/blob/c77651ea4a5858b9961a29a4729e213c1575c980/README.md) 准备依赖。要运行历史对照，请保留完整 Git 历史。
+如需 R18.1，请使用下列命令检出发布标签，按 [R18.1 说明](https://github.com/Apageoflove/vernier/blob/6657e2fc67ff787627ebdbe42d345a6c86501829/README.md) 准备依赖。要运行历史对照，请保留完整 Git 历史。
 
 ```powershell
-git clone --branch v0.1.15-r17-windows https://github.com/Apageoflove/vernier.git vernier-r17
+git clone --branch v0.1.18-r18.1-windows https://github.com/Apageoflove/vernier.git vernier-r18.1
 ```
 
 ### 默认分支的稳定版
