@@ -1,0 +1,25 @@
+[package]
+name = "vernier-native"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+getrandom = "0.4"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts","glow","x11","wayland"], optional = true }
+vernier-kernel = { path = "../vernier-kernel" }
+
+[[bin]]
+name = "vernier"
+path = "src/main.rs"

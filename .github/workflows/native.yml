@@ -1,0 +1,90 @@
+name: Rust native Linux x64
+on:
+  push:
+    branches: [codex/vernier-r19-native]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_STRIP: debuginfo
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Native display and TLS dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev libxkbcommon-x11-0 libgl1-mesa-dri libxcb-shape0 libxcb-xfixes0 xvfb xdotool openbox imagemagick
+          rustc -V
+          cargo -V
+      - name: Build Rust workspace and run tests including clean-PATH CLI
+        working-directory: rust
+        run: |
+          cargo fmt -p vernier-native -- --check
+          cargo test --locked --release --workspace --exclude vernier-node
+          cargo build --locked --release -p vernier-native
+          cp target/release/vernier target/vernier-desktop
+          cargo build --locked --release -p vernier-native --no-default-features
+      - name: Assemble standalone application
+        run: |
+          mkdir -p VERNIER
+          cp rust/target/vernier-desktop VERNIER/vernier
+          cp rust/target/release/vernier VERNIER/vernier-cli
+          cp LICENSE VERNIER/
+          cp rust/crates/vernier-native/README.md VERNIER/
+          cd VERNIER
+          curl -fsSL --retry 2 -o NotoSansSC.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf
+          curl -fsSL --retry 2 -o OFL.txt https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt
+          echo "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da  NotoSansSC.ttf" | sha256sum -c
+          echo "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9  OFL.txt" | sha256sum -c
+          for exe in vernier vernier-cli; do
+            ldd "./$exe" | tee "../$exe.ldd"
+            ! grep -Ei 'libnode|electron|not found' "../$exe.ldd" || exit 1
+            PATH='' "./$exe" --version
+          done
+      - name: Roundtrip from archive with no service or Node in PATH
+        run: |
+          tar -czf VERNIER-R19-Rust-linux-x64.tar.gz VERNIER
+          sha256sum VERNIER-R19-Rust-linux-x64.tar.gz | tee SHA256SUMS
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/样例 项目" "$RUNNER_TEMP/state"
+          tar -C "$RUNNER_TEMP/app" -xzf VERNIER-R19-Rust-linux-x64.tar.gz
+          export VERNIER_HOME="$RUNNER_TEMP/state" VERNIER_PROJECT="$RUNNER_TEMP/样例 项目"
+          export APP="$RUNNER_TEMP/app/VERNIER/vernier"
+          export LIBGL_ALWAYS_SOFTWARE=1 WINIT_UNIX_BACKEND=x11
+          PATH='' "$APP-cli" note "中文测试" "原生运行"
+          PATH='' "$APP" notes | grep -F '原生运行'
+          timeout 60s xvfb-run -a -s "-screen 0 1440x900x24" bash -eu <<'DISPLAY_TEST'
+          openbox > /dev/null 2>&1 &
+          sleep 1
+          for n in 1 2; do
+            PATH='' "$APP" gui &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            window=$(timeout 15s xdotool search --sync --onlyvisible --pid "$pid" --name 'VERNIER' | head -1)
+            test -n "$window"
+            xdotool windowactivate --sync "$window"
+            sleep 2
+            kill -0 "$pid"
+            import -window "$window" "native-$n.png"
+            test "$(identify -format '%k' "native-$n.png")" -gt 40
+            xdotool key alt+F4
+            wait "$pid"
+            trap - EXIT
+            echo "Native window $n opened and closed"
+          done
+          DISPLAY_TEST
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vernier-rust-linux
+          if-no-files-found: error
+          path: |
+            VERNIER-R19-Rust-linux-x64.tar.gz
+            SHA256SUMS
+            native-*.png
+            *.ldd
