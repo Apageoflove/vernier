@@ -1,11 +1,12 @@
-name: Linux R18.1 x64 verification
+name: R19 backend with R18.1 desktop parity
 on:
   push:
-    branches: [codex/vernier-r18-1-linux-build]
+    branches: [codex/vernier-r19-compat-build]
 permissions:
   contents: read
 env:
-  SOURCE_REV: b1009120186754ed8a126f92a252d9f25701de77
+  SOURCE_REV: 1e65e20a545fd59cf2b1b706e9b44aaf82ba606e
+  UI_BASE: b1009120186754ed8a126f92a252d9f25701de77
   HARNESS_TRUTINA_OFFLINE: '1'
   HARNESS_MAGPIE_URL: 'http://127.0.0.1:1'
   npm_config_fetch_retries: '2'
@@ -19,10 +20,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Stage the exact public R18 revision alongside CI scripts
+      - name: Stage the exact backend revision and freeze the original UI
         run: |
           git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
           git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
+          git diff --exit-code "$UI_BASE" "$SOURCE_REV" -- presentation workbench desktop src/desktop src/workbench scripts
+          echo "Frozen files $(git ls-files presentation workbench desktop src/desktop src/workbench | wc -l)"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '24.16.0'
@@ -44,11 +47,12 @@ jobs:
           node rust/tools/check-profiles.mjs
           node --conditions=vernier-rust-fast rust/tools/check-engine.mjs
           node rust/tools/verify-kernel.mjs
+          node rust/tools/verify-compat.mjs
       - name: Linux permissions and R18 regression
         run: |
           export HARNESS_DATA_ROOT="$RUNNER_TEMP/test-data"
           mkdir -p "$HARNESS_DATA_ROOT"
-          node --conditions=vernier-rust-fast --test --test-timeout=60000 tests/chat/session-handoff.test.ts tests/chat/delivery-checkpoint.test.ts tests/chat/tool-recovery.test.ts tests/chat/round-progress.test.ts tests/chat/permissions-linux.test.ts tests/chat/write-roots.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts
+          node --conditions=vernier-rust-fast --test --test-timeout=60000 tests/chat/session-handoff.test.ts tests/chat/delivery-checkpoint.test.ts tests/chat/tool-recovery.test.ts tests/chat/round-progress.test.ts tests/chat/permissions-linux.test.ts tests/chat/write-roots.test.ts tests/chat/ledger.test.ts tests/chat/supervisor-plan.test.ts tests/chat/usage.test.ts tests/chat/handoff.test.ts tests/chat/text-checkpoint.test.ts tests/chat/seam-line.test.ts tests/chat/memory-index.test.ts tests/chat/memory-retrieval.test.ts tests/chat/semantic-memory-index.test.ts
       - name: Prepare disposable Ubuntu display and packaging utilities
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
@@ -64,7 +68,25 @@ jobs:
           cd "$dest"
           tar xzf "$RUNNER_TEMP/packages/VERNIER-Linux-x64.tar.gz"
           npm install --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.58.0
-          timeout 200 xvfb-run -a node acceptance.mjs portable
+          mkdir "$RUNNER_TEMP/parity"
+          sha256sum --quiet -c "$GITHUB_WORKSPACE/.github/linux-x64/ui-r18.sha256"
+          echo 'Frozen package assets OK'
+          UI_COMPARE=typescript timeout 100 xvfb-run -a node acceptance.mjs portable
+          UI_COMPARE=current timeout 100 xvfb-run -a node acceptance.mjs portable
+          timeout 210 xvfb-run -a node acceptance.mjs portable
+          cd "$RUNNER_TEMP/parity"
+          for view in start session type; do
+            compare -metric AE "typescript-$view.png" "current-$view.png" "diff-$view.png" 2> "$view.txt" || result=$?
+            echo "UI pixels changed $view $(cat "$view.txt")"
+            test "$(cat "$view.txt")" = 0
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: visual-comparison
+          path: ${{ runner.temp }}/parity/*.png
+          if-no-files-found: warn
+          retention-days: 5
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: vernier-linux-x64
@@ -84,10 +106,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Stage the exact public R18 revision alongside CI scripts
+      - name: Stage the exact backend revision and freeze the original UI
         run: |
           git restore --source="$SOURCE_REV" --staged --worktree -- . ':(exclude).github/'
           git diff --exit-code "$SOURCE_REV" -- . ':(exclude).github/'
+          git diff --exit-code "$UI_BASE" "$SOURCE_REV" -- presentation workbench desktop src/desktop src/workbench scripts
+          echo "Frozen files $(git ls-files presentation workbench desktop src/desktop src/workbench | wc -l)"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '24.16.0'
