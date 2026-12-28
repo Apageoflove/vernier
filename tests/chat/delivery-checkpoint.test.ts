@@ -387,3 +387,29 @@ test('只读探索的来源不承担交付，明确要求写入文件时仍须�
   assert.equal(turn.status, 'incomplete');
   assert.equal(f.checkpoint(turn).files.length, 2);
 });
+
+test('standalone file delivery accepts only a matching host receipt for a plain request', async t => {
+  for (const text of ['Write one sample file output.txt.', '请新建 output.txt', 'Create output.txt', '写入 output.txt']) {
+    const f = fixture(t, {intentPolicy: 'versioned'});
+    f.faux.setResponses([write('output.txt','example'), answer('File saved.')]);
+    const turn = await f.run(text);
+    assert.equal(readFileSync(join(f.project,'output.txt'),'utf8'),'example');
+    assert.equal(turn.status,'done',text+' '+turn.error+' '+notices(turn));
+    assert.equal(turn.assessment?.verification,'verified');
+    assert.match(f.engine.ledger!(f.id,'GET',{})[0]!.evidence,/文件写入回执/);
+  }
+});
+
+test('a file receipt cannot close a wrong file, missing write, extra step or content constraint', async t => {
+  for (const [text,file] of [
+    ['新建 output.txt','other.txt'], ['新建 output.txt',''],
+    ['新建 output.txt 并测试','output.txt'], ['写入 output.txt，必须包含 orange','output.txt'],
+    ['Write output.txt and run a test.','output.txt'],
+  ] as const) {
+    const f = fixture(t, {intentPolicy: 'versioned'});
+    f.faux.setResponses([...(file ? [write(file,'example')] : []),answer('File saved.'),answer('File saved.')]);
+    const turn = await f.run(text);
+    assert.notEqual(turn.assessment?.verification,'verified',text);
+    assert.ok(!f.engine.ledger!(f.id,'GET',{}).some(r=>r.status==='done'),text);
+  }
+});

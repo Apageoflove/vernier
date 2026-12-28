@@ -128,8 +128,30 @@ export function trackDelivery(ctx: Context, text: string) {
     const safe=writeDomainOf(raw,project);
     return safe.length===raw.length ? safe : [];
   };
-  const saves=new Set(requirements().filter(r=>r.action && r.sourceMessageId===turn.id)
-    .flatMap(r=>savePaths(r.text)));
+  const rows = requirements();
+  const saves = new Set(rows.filter(r => r.action && r.sourceMessageId === turn.id)
+    .flatMap(r => savePaths(r.text)));
+  // An unnumbered file request carries no action flag. Match the entire
+  // instruction and the host's single planned path. Keep this proof separate
+  // from "saves" so it cannot suppress or grant a follow-up or a budget check.
+  function standaloneWrite() {
+    const row = rows[0];
+    if (rows.length !== 1 || !row || row.action || row.kind || row.question ||
+        turn.attachments.length || row.sourceMessageId !== turn.id || row.quote !== row.text ||
+        row.text !== text.trim() || row.text !== turn.userText.trim() ||
+        names.length !== 1 || paths.length !== 1 || plan.deliverables.length !== 1 ||
+        plan.deliverables[0]!.path !== paths[0] || plan.checks.length) return;
+    const request = row.text.replace(/^(?:请\s*|please\s+)/iu, '');
+    const verb = /^(新建|创建|写入|write\b|create\b)\s*/iu.exec(request);
+    if (!verb) return;
+    if (/^(新建|创建|create)$/iu.test(verb[1]!) && plan.deliverables[0]!.operation !== 'create') return;
+    const target = request.slice(verb[0].length)
+      .replace(/^(?:(?:a|one)\s+)?(?:sample\s+|example\s+)?file\s+/iu, '')
+      .replace(/^to\s+/iu, '').replace(/[.。]$/u, '');
+    const path = names[0]!;
+    if ([path, '"'+path+'"', "'"+path+"'", '`'+path+'`','“'+path+'”'].includes(target)) return row.id;
+  }
+  const standalone = standaloneWrite();
   const items:Array<{path:string;operation:'edit'|'create'}>=[...plan.deliverables];
   for(const path of saves) if(!items.some(item=>item.path===path)) items.push({path,operation:'edit'});
   if (!items.length) return;
@@ -237,7 +259,7 @@ export function trackDelivery(ctx: Context, text: string) {
     if (!fault) for (const [i, item] of targets.entries()) {
       const file = state.files[i]!;
       const value = values[i];
-      const wroteNew = receiptOnly && file.receipt && turn.blocks.some(block => block.kind === 'tool'
+      const wroteNew = (receiptOnly || !!standalone) && file.receipt && turn.blocks.some(block => block.kind === 'tool'
         && block.name === 'write' && block.status === 'done' && !block.parentToolCallId
         && block.id.startsWith('tool:') && digest(block.id.slice(5)) === file.receipt);
       const reason = value === undefined ? '路径或权限不可用'
@@ -257,7 +279,7 @@ export function trackDelivery(ctx: Context, text: string) {
     // A successful receipt can clear missing items without opening the automatic follow-up boundary.
     state.blocked = blocked || receiptOnly;
     persist();
-    return { blocked: state.blocked, missing, stamp };
+    return { blocked: state.blocked, missing, stamp, singleReceipt: !missing.length ? standalone : undefined };
   }
 
   /** During an automatic supplement permit only reads, pending outputs and outstanding exact checks. */
@@ -281,9 +303,10 @@ export function trackDelivery(ctx: Context, text: string) {
     if(!fault&&firstWrite&&state.revision===1&&turn.messages?.length===2)bindFirstWrite(firstWrite,true);
   }
   function saveReceipt(row:Requirement,stamp:string){
-    if(!row.action || row.sourceMessageId!==turn.id || row.revision!==1 || row.specEvidence)return;
-    const paths=savePaths(row.text);
-    if(!paths.length || paths.some(p=>!saves.has(p)))return;
+    if(row.sourceMessageId!==turn.id || row.revision!==1 || row.specEvidence)return;
+    if(!row.action && row.id!==standalone)return;
+    const paths=row.id===standalone ? [targets[0]!.path] : savePaths(row.text);
+    if(!paths.length || (row.id!==standalone && paths.some(p=>!saves.has(p))))return;
     return digest(JSON.stringify([row.id,row.revision,paths,stamp]));
   }
   return { state, verify, saveReceipt, observe, persist, recheckVerifiedWrite, allowSupplement, invalidate() { fault = true; } };
