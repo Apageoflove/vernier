@@ -295,6 +295,11 @@ test('public actions keep long history keyed, avoid scrolling readers, and prese
   assert.equal(live.querySelector('.md'),md);
   assert.equal(doc.activeElement,summary);
   assert.ok(live.querySelector('.turn-process .tool-head'));
+  summary.blur();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.ok(live.classList.contains('answer-only'));
+  assert.equal(summary.parentElement.open,false);
+  assert.equal(scroll.scrollTop,86);
   chat.replaceChildren(...H.state.turns.map(H.renderTurn));
   assert.equal(chat.children.length,206);
   assert.equal(chat.children[6],nodes[0]);

@@ -1,5 +1,7 @@
 /** Project out a paired language direction in memory. Neither the calibration set nor the stored vectors contain user-derived training data. */
 import { createHash } from 'node:crypto';
+import { kernelFor } from './native-kernel.ts';
+const nativeKernel = kernelFor('alignment');
 import type { KnowledgeEmbedder } from './knowledge-vector.ts';
 
 // Original everyday translations. Neither task queries nor retrieved documents are calibration inputs.
@@ -202,18 +204,25 @@ export async function trainAlignment(model: KnowledgeEmbedder): Promise<Knowledg
       if (!queries.length) return;
       const views = queries.map(v => project(v,query));
       if (!views.every(v => v !== undefined)) return;
-      return (bytes: Uint8Array) => {
-        if (bytes.length !== model.dimensions * 4) return;
+      const native = nativeKernel && new nativeKernel.PassageScorer(
+        passage.center, passage.direction, views, paired ? background : undefined, focus?.topic);
+      const score = (bytes: Uint8Array) => {
         const data = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
         const vector = new Float32Array(model.dimensions);
         for (let i=0;i<vector.length;i++) vector[i] = data.getFloat32(4*i,true);
         const position = project(vector,passage);
         if (!position) return;
         const topics = views.map(v => dot(v.topic,position.topic));
-        const mean = topics.reduce((n,v) => n+v,0) / topics.length;
-        // A repeated question prefix cannot compensate for a missing independent topic match.
         return {...(paired ? {background:dot(background,position.topic)} : {}),
-          ...(focus ? {subject:dot(focus.topic,position.topic)} : {}),corrected:views.map(v => dot(v.corrected,position.corrected)),
+          ...(focus ? {subject:dot(focus.topic,position.topic)} : {}),corrected:views.map(v => dot(v.corrected,position.corrected)), topics};
+      };
+      return (bytes: Uint8Array) => {
+        if (bytes.length !== model.dimensions * 4) return;
+        const result = native ? native.score(bytes) : score(bytes);
+        if (!result) return;
+        const {topics, ...scores} = result;
+        const mean = topics.reduce((n,v) => n+v,0) / topics.length;
+        return {...scores,
           topic:paired ? topicMean([topics[0]!,topics.at(-1)!]) : hasFocus ? Math.min(mean,topics.at(-1)!) : mean};
       };
   }

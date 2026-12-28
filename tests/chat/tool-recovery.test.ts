@@ -28,3 +28,8 @@ test('restore only available authorized names and suppress identical snapshots',
   assert.deepEqual(restoreAuthorizedTools(registry,['read','grep']),{tools:['read','grep'],added:['grep'],removed:['forbidden']});
   assert.equal(restoreAuthorizedTools(registry,['read','grep']),undefined);
 });
+test('changing host read versions break the loop but a stuck watch still stops',()=>{
+  const l=new ToolLoop();
+  for(const version of ['v1','v2','v3','v4','v4'])assert.equal(l.check('read',{path:'log'},'log',version),undefined);
+  assert.match(l.check('read',{path:'log'},'log','v4')!,/暂停/);
+});

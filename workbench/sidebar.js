@@ -248,7 +248,7 @@
     const more = h('button', { type: 'button', class: 'icon-btn xs conv-more', 'aria-label': '更多操作', title: '更多操作' }, icon('more'));
     H.append(el,
       h('span', { class: 'conv-dot st-' + status, 'aria-hidden': 'true' }),
-      h('span', { class: 'conv-title', text: display }),
+      h('span', { class: 'conv-title' }, h('span', { class: 'conv-caption', text: display })),
       h('span', { class: 'conv-meta' },
       showProject && c.project ? h('span', { class: 'conv-project', text: fmt.base(c.project) }) : null,
       short ? h('span', { class: 'conv-status st-' + status, text:language(short) }) : null,
@@ -262,7 +262,30 @@
       else if (e.key === 'F2') { e.preventDefault(); rename(el, c); }
       else if (e.key === 'Delete') { e.preventDefault(); remove(c); }
     });
+    // Measure after hover controls occupy their space. Never animate short titles.
+    const caption=el.querySelector('.conv-caption');
+    let motion;
+    function stopTitle(){motion?.cancel();motion=undefined;}
+    function rollTitle(){
+      stopTitle();
+      if (!caption.isConnected || !caption.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      const full=original.length>display.length ? original : display;
+      caption.textContent=full;
+      const distance=caption.scrollWidth-caption.parentElement.clientWidth;
+      if(distance<2)return;
+      const travel=Math.max(1900,distance*27), period=travel+2300;
+      motion=caption.animate([{transform:'translateX(0)'},{transform:'translateX(0)',offset:850/period},
+        {transform:'translateX(-'+distance+'px)',offset:(travel+850)/period},{transform:'translateX(-'+distance+'px)'}],
+        {duration:period,iterations:Infinity,direction:'alternate'});
+    }
+    function resetTitle(){stopTitle();caption.textContent=display;}
+    el.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')rollTitle();});
+    el.addEventListener('pointerleave',resetTitle);
+    el.addEventListener('focus',()=>{if(el.matches(':focus-visible'))rollTitle();});
+    el.addEventListener('blur',resetTitle);
     const openMenu = anchor => H.menu(anchor, [
+      { label: '在新会话中接续…', icon: 'arrow-up', onSelect: () => continueInNew(c) },
+      { label: '复制会话 ID', hint: 'copy-session-id', icon: 'copy', onSelect: () => H.copy(c.id) },
       { label: '导出会话文字…', icon: 'folder', onSelect: () => exportText(c.id) },
       { label: '重命名', icon: 'edit', hint: 'F2', onSelect: () => rename(el, c) },
       { label: c.pinned ? '取消置顶' : '置顶', icon: 'pin', onSelect: () => H.actions.patch(c.id, { pinned: !c.pinned }) },
@@ -273,6 +296,35 @@
     more.addEventListener('click', e => { e.stopPropagation(); openMenu(more); });
     el.addEventListener('contextmenu', e => { e.preventDefault(); openMenu(more); });
     return el;
+  }
+
+  async function continueInNew(c) {
+    try {
+      const previous=S.currentId, packet=await H.api.handoff(c.id);
+      if(previous!==S.currentId)return;
+      const content=h('textarea',{class:'handoff-text','aria-label':'接续内容',value:packet.brief,spellcheck:false});
+      const save=h('button',{type:'button',class:'btn sm',text:'保存为 Markdown'});
+      save.onclick=()=>{
+        const url=URL.createObjectURL(new Blob([content.value],{type:'text/markdown;charset=utf-8'}));
+        const a=document.createElement('a');a.href=url;a.download='VERNIER-接续.md';a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+      };
+      const body=h('div',{class:'handoff-preview'},
+        h('div',{class:'row'},h('strong',{text:packet.count+' 轮 · '+packet.pending+' 项待办'}),save),
+        h('div',{class:'muted',text:packet.project}),content,
+        h('small',{text:'可编辑上方文字。将它保存为新会话背景，不复制附件、权限或审批。确认后仍需发送继续指令。'}));
+      if(!await H.confirm({title:'在新会话中接续',body,ok:'创建并带入草稿'}))return;
+      if(!content.value.trim()||content.value.length>24000)throw Error('接续内容应为 1 至 24000 字');
+      if(previous!==S.currentId)throw Error('已切换会话，请重新预览');
+      const next=await H.api.continueInNew(c.id,{stamp:packet.stamp,brief:content.value.trim(),
+        modelId:c.modelId&&S.models.some(m=>m.id===c.modelId)?c.modelId:null});
+      S.convs.set(next.id,next);H.sidebar.schedule();
+      if(previous!==S.currentId)throw Error('已切换会话，未覆盖当前草稿');
+      await H.actions.open(next.id);
+      if(S.currentId!==next.id||!H.composer.isEmpty())throw Error('未覆盖现有草稿');
+      H.composer.setText('请依据交接记录继续原任务，以最近一次用户修正为准。');
+      H.composer.focus();
+    }catch(e){H.toast(e.message,'error');}
   }
 
   async function exportText(id) {
@@ -470,7 +522,12 @@
         button.onclick=()=>go(i);
         return button;
       });
+      const previous=rail.offsetHeight;
       rail.replaceChildren(...ticks);
+      if(previous && previous!==rail.offsetHeight && rail.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+        rail.animate([{clipPath:'inset('+Math.max(0,(rail.offsetHeight-previous)/2)+'px 0)'},{clipPath:'inset(0)'}],
+          {duration:360,easing:'ease-out'});
+      }
       resize();
     }
     scroller.addEventListener('scroll',schedule,{passive:true});

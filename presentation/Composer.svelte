@@ -174,6 +174,16 @@
     if(!editor||lock||sending)return;
     editor.read();editor.doc.setText(text);editor.changed();focus();
   }
+  /** Append a local quotation as a single undoable edit, keeping the current selection intact. */
+  export function annotate(text:string,file?:File){
+    if(!editor || lock || sending || input.disabled || input.readOnly || editor.ime.composing || H.automation?.isActive())return false;
+    editor.read();
+    const doc=editor.doc, end=doc.text.length;
+    doc.fromNative(end);editor.render(true);
+    const before=doc.items.length+doc.waiting.length;
+    editor.add(file?[file]:[],(end?'\n':'')+text+'\n');
+    return file?doc.items.length+doc.waiting.length>before:doc.text.length>end;
+  }
   /** Cancel outstanding lookups, including asynchronous file completions. */
   function closePop(){
     clearTimeout(popTimer);popId++;removeLayer?.();removeLayer=undefined;pop=null;suggestions=[];selected=0;

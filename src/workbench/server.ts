@@ -1,6 +1,7 @@
 /** Serve the frozen local workbench UI, its capability-bound task API and the chat API. */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { physicalEntries } from '../chat/native-engine.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { redact } from '../security/policy.ts';
@@ -666,7 +667,7 @@ async function loadStaticFiles(): Promise<Map<string, Asset>> {
   const assets = new Map<string, Asset>();
   const walk = async (directory: string): Promise<void> => {
     // Bound outstanding reads on Windows while retaining the same frozen byte map.
-    const entries=await readdir(directory,{withFileTypes:true});
+    const entries=await physicalEntries(directory);
     const visit=async(entry:typeof entries[number])=>{
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) return;
       const full = join(directory, entry.name);

@@ -158,6 +158,7 @@ export function createToolHooks(options: ToolHooksOptions) {
     return (pi) => {
       const loop = new ToolLoop();
       let progress = new RoundProgress();
+      let proseOnly=false;
       // Pi can change arguments and call IDs on each retry. Count host refusals per round.
       let blockedSignature='';
       let deniedRounds = 0;
@@ -190,6 +191,10 @@ export function createToolHooks(options: ToolHooksOptions) {
           if (reason) { pause(call.id,reason,()=>ctx.abort()); return; }
         }
         const results = event.toolResults.map(r=>rawResults.get(r.toolCallId) ?? r);
+        // A final answer can take longer than the idle threshold. With no tool
+        // results there is no failed attempt to count and nothing left to abort.
+        proseOnly=!results.length && !event.message.content.some(part=>part.type==='toolCall');
+        if (proseOnly) return;
         const onlyLedger=results.length && results.every(r=>r.toolName==='ledger_read'||r.toolName==='ledger_update');
         if (!target.child && onlyLedger) {
           const remaining = openRequirements(requirements.list(target.conversationId));
@@ -379,7 +384,7 @@ export function createToolHooks(options: ToolHooksOptions) {
         // Pi reuses these hooks across prompts. A prior user request is never a retry of this one.
         blockedSignature='';
         deniedRounds = 0;
-        progress = new RoundProgress();
+        progress = new RoundProgress();proseOnly=false;
         const saved = target.child ? undefined : store.getState<{turnId:string;calls:string[]}>(savedLoopKey);
         loop.resetPrompt(saved && saved.turnId === target.run()?.turn.id ? saved.calls : []);
         readVersions.clear();
@@ -438,6 +443,10 @@ export function createToolHooks(options: ToolHooksOptions) {
               run.turn.paragraphCoverage?.length || openRequirements(requirements.list(run.conversationId)).length)) return;
         }
         if (!result.blocked) return;
+        // Only a Stop hook that actually requires another attempt turns a prose
+        // response into a replan. Keep the original three-attempt ceiling.
+        if(proseOnly && !run.completionBlockReason)progress.blockedReply();
+        proseOnly=false;
         const stalled = !run.completionBlockReason && progress.replanReason();
         if (stalled) { pause(run.turn.id,stalled,()=>ctx.abort(),'NoProgress'); return; }
         run.stopBlocks = (run.stopBlocks ?? 0) + 1;

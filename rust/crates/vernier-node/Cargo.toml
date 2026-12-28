@@ -1,0 +1,20 @@
+[package]
+name = "vernier-node"
+description = "Node-API binding for the VERNIER Rust crates. Type conversion only, no business logic."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi4", "dyn-symbols"] }
+napi-derive = "3"
+vernier-shell-lex = { path = "../vernier-shell-lex" }
+vernier-kernel = { path = "../vernier-kernel" }
+
+[build-dependencies]
+napi-build = "2"

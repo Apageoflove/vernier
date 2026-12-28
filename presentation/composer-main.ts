@@ -29,6 +29,7 @@ export function installComposer(H:Host) {
     init(){ready();},
     sync(){ready()?.sync();flushSync();},
     loadDraft(id:string|null){ready()?.loadDraft(id);flushSync();},
+    annotate(text:string,file?:File){const result=ready()?.annotate(text,file);flushSync();return result;},
     setText(text:string){ready()?.setText(text);flushSync();},
     focus(){ready()?.commands().focus();},
     isEmpty(){return ready()?.commands().isEmpty()??true;},

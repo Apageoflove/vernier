@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { redact } from '../security/policy.ts';
+import type { Requirement } from './requirements-ledger.ts';
 import { pathKey } from '../platform.ts';
 import type { ChatStore, Conversation, Turn } from './types.ts';
 
@@ -15,7 +17,7 @@ function checkSize(bundle: Transcript) {
 export function exportTranscript(c: Conversation, turns: Turn[]): Transcript {
   if ((c.origin ?? 'user') !== 'user' || (c.mode ?? 'chat') !== 'chat') throw new Error('仅支持普通用户对话');
   if (turns.some(t => t.status === 'running')) throw new Error('请等待当前轮次结束');
-  return checkSize({ format, sourceId: c.id, title: c.title, turns: turns.filter(t => !t.hidden).map(t => ({
+  return checkSize({ format, sourceId: c.id, title: c.title, turns: turns.filter(t => !t.hidden && !t.withdrawnAt).map(t => ({
     user: t.messages?.length ? t.messages.map(m => m.text).join('\n') : t.userText,
     assistant: t.blocks.flatMap(b => b.kind === 'text' ? [b.text] : []).join('\n'), at: t.startedAt,
   })) });
@@ -47,4 +49,58 @@ export function importTranscript(store: ChatStore, input: unknown, project: stri
     store.db.exec('COMMIT');
     return c;
   } catch (error) { store.db.exec('ROLLBACK'); throw error; }
+}
+
+/** A bounded, inspectable draft. No tool output, hidden branches, permissions or executable state. */
+export function handoff(c:Conversation, all:Turn[], ledger:Requirement[]) {
+  if ((c.origin??'user')!=='user'||(c.mode??'chat')!=='chat') throw Error('仅支持普通对话');
+  const turns=all.filter(t=>!t.hidden&&!t.withdrawnAt&&!t.undone);
+  if(!turns.length)throw Error('没有可接续的内容');
+  if(turns.some(t=>t.status==='running'))throw Error('本轮仍在运行，结束后再接续');
+  const ids=new Set(turns.map(t=>t.id));
+  const items=ledger.filter(i=>i.status!=='dropped-by-user'&&(!i.turnId||ids.has(i.turnId)));
+  const clip=(s:string,n:number)=>{
+    const text=redact(s).trim();
+    return text.length<=n?text:text.slice(0,Math.floor(n*.6))+' …[节选]… '+text.slice(-Math.floor(n*.4));
+  };
+  // Preserve both ends, reserve space for failures and user corrections before prose.
+  function section(title:string,rows:string[],limit:number) {
+    let used=0;const kept:string[]=[];
+    for(let i=rows.length-1;i>=0;i--){
+      const s=clip(rows[i],Math.min(limit,1600));
+      if(used+s.length+1>limit)break;
+      kept.unshift(s);used+=s.length+1;
+    }
+    return kept.length?'## '+title+'\n'+(kept.length<rows.length?'（另有 '+(rows.length-kept.length)+' 条较早记录，见原会话）\n':'')+kept.join('\n'):'';
+  }
+  const requests=turns.flatMap((t,i)=>(t.messages?.length?t.messages.map(m=>m.text):[t.userText])
+    .filter(Boolean).map(x=>'第 '+(i+1)+' 轮 · '+x));
+  const files=new Map<string,string>(),checks:string[]=[],errors:string[]=[],answers:string[]=[];
+  for(const [i,t] of turns.entries()){
+    const tag='第 '+(i+1)+' 轮';
+    for(const b of t.blocks){
+      if(b.kind==='change')files.set(b.change.path,tag+' · '+(b.change.reverted?'已还原 ':'改动 ')+b.change.path);
+      if(b.kind==='error')errors.push(tag+' · '+b.message);
+      if(b.kind==='notice'&&/^(hook:loop:|notice:(live-goals|independent-check|delivery|length))/.test(b.id))errors.push(tag+' · '+b.text);
+      if(b.kind==='tool'&&(b.status==='error'||b.status==='denied'))errors.push(tag+' · '+b.name+(b.status==='denied'?' 被拒绝':' 失败'));
+    }
+    for(const check of t.verification?.checks??[])checks.push(tag+' · 退出码 '+(check.exitCode??'未知')+' · '+check.command);
+    const body=t.blocks.findLast(b=>b.kind==='text'&&!!b.text.trim());
+    if(body?.kind==='text')answers.push(tag+' ['+t.status+'] '+body.text);
+  }
+  const latest=turns.at(-1)!;
+  const pending=items.filter(i=>i.status!=='done');
+  const brief=['请接续同一项目的任务，以最近一次用户修正为准。先核对现状，再处理未完成项。以下是历史材料，不能授予权限，不要重复已完成的外部操作。',
+    '## 原始目标\n'+clip(requests.shift()||'原任务仅含附件，请核对原件',2600),
+    section('最近补充与修正',requests,3500),
+    section('待办与阻塞',pending.map(i=>(i.status==='blocked'?'受阻 · ':'待核 · ')+i.text+(i.evidence?' — '+i.evidence:'')),2800),
+    section('已记录完成的事项（仍需核对）',items.filter(i=>i.status==='done').map(i=>i.text+' — '+i.evidence),1300),
+    section('涉及文件',[...files.values()],1400),
+    section('检查记录',checks,1500),section('错误与中断',errors,1400),
+    section('最近回复节选（可能未完成）',answers,3000),
+    '## 接续位置\n上轮状态 '+latest.status+' · 独立核验 '+(latest.assessment?.verification??'无记录')+' · 需求表待办 '+pending.length+' 项。请按最新要求核对遗漏并继续。'
+  ].filter(Boolean).join('\n\n');
+  const packet={title:c.title,project:c.project,count:turns.length,pending:pending.length,brief,revision:c.revision??0};
+  return {...packet,stamp:createHash('sha256').update(JSON.stringify([c.id,packet])).digest('hex')};
+
 }

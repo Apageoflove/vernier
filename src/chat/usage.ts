@@ -7,6 +7,7 @@
  * decode span and output tokens; a step without a usable price is counted as unpriced rather than treated as zero.
  */
 import { randomUUID } from 'node:crypto';
+import { kernelFor } from './native-kernel.ts';
 import { redact } from '../security/policy.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { cacheUsage, type CacheBoundary, type ProviderCacheUsage } from './cache-usage.ts';
@@ -27,6 +28,8 @@ const CJK_CHARS_PER_TOKEN = 1.5;
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
+  const native = kernelFor('context');
+  if (native && text.length >= 256) return native.estimateTokens(text);
   const wide = text.match(CJK)?.length ?? 0;
   return Math.ceil((text.length - wide) / LATIN_CHARS_PER_TOKEN + wide / CJK_CHARS_PER_TOKEN);
 }

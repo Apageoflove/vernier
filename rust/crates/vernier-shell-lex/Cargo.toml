@@ -1,0 +1,11 @@
+[package]
+name = "vernier-shell-lex"
+description = "Byte-for-byte Rust port of src/chat/shell-lex.ts (UTF-16 code unit model)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

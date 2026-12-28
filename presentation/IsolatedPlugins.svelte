@@ -9,6 +9,17 @@
   let dialog:HTMLDialogElement;
   let mode=$state<Mode>('library');
   let snapshot=$state.raw<Snapshot>();
+  let searchJobs=$state(''),bucket=$state('all');
+  const filters=[['all','全部'],['active','进行中'],['review','需处理'],['done','已完成']];
+  function jobGroup(job:Job){
+    if(job.state==='succeeded')return 'done';
+    if(['running','cancelling'].includes(job.state))return 'active';
+    return job.state==='cancelled'?'cancelled':'review';
+  }
+  const results=$derived((snapshot?.jobs??[]).filter(job=>
+    (bucket==='all'||jobGroup(job)===bucket)&&[job.id,job.input?.scene,job.profile,job.plugin,states[job.state],...works(job).map(a=>a.format)]
+      .join(' ').toLowerCase().includes(searchJobs.trim().toLowerCase())));
+
   let error=$state(''),notice=$state(''),busy=$state(false);
   let client=$state.raw<ReturnType<typeof session>>();
   let draft=$state<Config>(),revision=$state(0),removing=$state<Profile>();
@@ -216,7 +227,7 @@
 
 <dialog bind:this={dialog} class="ip-library" aria-labelledby="ip-title" onclose={close}>
   <header>
-    <h2 id="ip-title">插件与作品</h2>
+    <h2 id="ip-title">{mode==='library'?'产物库':'插件与作品'}</h2>
     {#if snapshot}<span class="ip-tag">{snapshot.offline?'离线模式':'本地工作台'}</span>{/if}
     <div class="ip-actions">
       {#if client}<button onclick={refresh} disabled={busy}>刷新</button>{/if}
@@ -448,6 +459,7 @@
           </div>
         </article>
       {:else}
+        <p class="ip-intro">按任务查找本会话生成的三维模型、四视图与视频。审核后执行，完成后可预览或下载。</p>
         <div class="ip-line">
           <h3>当前会话 · {snapshot.jobs.length} 个任务 · {snapshot.artifacts.length} 件作品</h3>
           {#if enabled.length}
@@ -459,7 +471,16 @@
         {#if snapshot.offline}<p>当前离线，Sculta 可在本地运行。视频生成和对账暂停。</p>{/if}
         {#if !enabled.length}<p>请先在插件设置中启用配置。已有作品仍可查看。</p>{/if}
         {#if loading}<p role="status">正在读取本地作品…</p>{/if}
-        {#each snapshot.jobs as job (job.id)}
+        {#if snapshot.jobs.length}
+          <div class="ip-find">
+            <div class="ip-actions">{#each filters as choice}
+              <button aria-pressed={bucket===choice[0]} onclick={()=>bucket=choice[0]}>{choice[1]} <small>{snapshot.jobs.filter(j=>choice[0]==='all'||jobGroup(j)===choice[0]).length}</small></button>
+            {/each}</div>
+            <input type="search" aria-label="查找产物" placeholder="任务名、插件或格式" bind:value={searchJobs}/>
+          </div>
+        {/if}
+        <div class="ip-deck">
+        {#each results as job (job.id)}
           {@const active=job.state==='running'||job.state==='cancelling'}
           {@const profile=enabled.find(p=>p.id===job.profile&&p.revision===job.profileRevision)}
           {@const canReview=['awaiting_approval','failed','interrupted'].includes(job.state)}
@@ -527,8 +548,17 @@
             </div>
           </article>
         {:else}
-          <p class="ip-empty">此会话还没有任务。提交提案后，可在这里审核、跟踪进度和查看作品。</p>
+          {#if snapshot.jobs.length}
+            <div class="ip-empty">没有符合筛选条件的产物。<button onclick={()=>{bucket='all';searchJobs='';}}>清除筛选</button></div>
+          {:else}
+            <div class="ip-empty ip-start">
+              <strong>此会话还没有任务</strong>
+              <p>提交提案后，可在这里审核、跟踪进度和查看作品。</p>
+              <div><span>01　选择插件</span><span>02　审核任务</span><span>03　预览与下载</span></div>
+            </div>
+          {/if}
         {/each}
+        </div>
       {/if}
     </div>
   {/if}

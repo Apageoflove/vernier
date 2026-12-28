@@ -1,6 +1,7 @@
 <!-- Search, review, and operate the host catalog. All writes share one lock and one view generation. -->
 <script lang="ts">
   import {tick} from 'svelte';
+  import SessionApps from './SessionApps.svelte';
   import LocalUtilities from './LocalUtilities.svelte';
   import {utilityList} from './local-tools.ts';
   import PluginCard from './PluginCard.svelte';
@@ -21,7 +22,13 @@
   let shown=$state(false);
   const tools=$derived(utilityList.filter(tool=>matches({id:tool.id,title:tool.name,detail:tool.zh,description:tool.help,
     source:'VERNIER',exampleQueries:[tool.en,tool.keywords,'本地工具'],installed:true,preview:''} as MiniApp,query,category,installedOnly)));
-  const count=$derived(visibleApps.length+visiblePlugins.length+tools.length);
+  const localApps=[
+    {id:'tokens',title:'用量看板',detail:'按日期与模型对比 Token 用量'},
+    {id:'trajectory',title:'会话轨迹',detail:'回看工具调用与中断位置'},
+    {id:'revisions',title:'文件时间线',detail:'按文件追踪改动、撤销与核验'}
+  ];
+  const matchesLocal=$derived(localApps.filter(a=>matches({...a,source:'VERNIER',installed:true,preview:''} as MiniApp,query,category,installedOnly)));
+  const count=$derived(visibleApps.length+visiblePlugins.length+tools.length+matchesLocal.length);
 
   /** Clear filtered previews permanently, even if the same search is restored later. */
   function filter(){
@@ -152,7 +159,8 @@
     </label>
   </div>
   <p class="market-notice" class:field-error={error} role="status" hidden={!notice}>{notice}</p>
-  <p class="market-meta" role="status">{loading?'正在读取插件…':unavailable?'':count?'显示 '+count+' 个插件，共 '+(apps.length+plugins.length+utilityList.length)+' 个':'没有符合条件的插件'}</p>
+  <p class="market-meta" role="status">{loading?'正在读取插件…':unavailable?'':count?'显示 '+count+' 个插件，共 '+(apps.length+plugins.length+utilityList.length+localApps.length)+' 个':'没有符合条件的插件'}</p>
+  {#if shown}<SessionApps {H} items={matchesLocal}/>{/if}
   <LocalUtilities {H} items={tools} open={shown}/>
   <div class="market-results">
     {#key revision}

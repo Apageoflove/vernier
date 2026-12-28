@@ -153,7 +153,7 @@ test('market lifecycle, filters, trusted install and mini app sandbox work witho
   assert.equal(find('#chat-view').hidden,true);
   assert.equal(d.activeElement?.id,'plugins-title');
   assert.equal(d.querySelectorAll('.market-shell').length,1);
-  assert.equal(find('.market-meta[role=status]').textContent,'显示 6 个插件，共 6 个');
+  assert.equal(find('.market-meta[role=status]').textContent,'显示 9 个插件，共 9 个');
   const search=find('[aria-label="搜索插件"]'),category=find('[aria-label="插件分类"]');
   enter(search,'calendar');await tick();
   find('.market-card:not([hidden]) summary').click();await tick();await click('打开预览');

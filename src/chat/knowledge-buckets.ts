@@ -1,5 +1,27 @@
 /** Deterministic multi-probe cosine buckets. SQLite stores only derived keys, never extra copies of source text or vectors. */
 import type { DatabaseSync } from 'node:sqlite';
+import { kernelFor } from './native-kernel.ts';
+
+const native = kernelFor('index');
+let cached: {width: number; project: (rows: readonly Float32Array[]) => Uint32Array} | undefined;
+
+function projectBatch(rows: readonly Float32Array[]) {
+  const width = rows[0]?.length ?? 0;
+  if (!native || width > 65536 || rows.some(row => row.length !== width)) return rows.map(projectSingle);
+  if (!cached || cached.width !== width) {
+    const plan = new native.SearchIndex(width);
+    cached = {width,project: batch => plan.project(batch)};
+  }
+  const values = cached.project(rows);
+  return rows.map((_,index) => {
+    const keys: [number,number,number][] = [];
+    for (let band=0;band<bands;band++) {
+      const offset=(index*bands+band)*3;
+      keys.push([values[offset]!,values[offset+1]!,values[offset+2]!]);
+    }
+    return keys;
+  });
+}
 
 const bands = 6, bits = 10;
 const exactLimit = 192, perProbe = 24;
@@ -23,6 +45,10 @@ function planes(dimensions:number) {
 
 /** Each table probes its primary signature and flips either of the two least certain signs. */
 export function projections(vector:Float32Array): [number,number,number][] {
+  return native ? projectBatch([vector])[0]! : projectSingle(vector);
+}
+
+function projectSingle(vector:Float32Array): [number,number,number][] {
   let norm=0;
   for (const v of vector) norm+=v*v;
   if (!Number.isFinite(norm) || norm < 1e-12) throw Error('Invalid bucket vector');
@@ -84,11 +110,12 @@ export function openBuckets(db:DatabaseSync) {
   const publish=db.prepare('UPDATE sections SET bucket_revision=1 WHERE id=?');
 
   /** Slot -1 denotes the intact section. Split windows use their actual UTF-16 start offsets, including zero. */
-  function replace(part:Address,model:Model,windows:readonly {slot:number;vector:Float32Array}[]) {
+  function replace(part:Address,model:Model,windows:readonly {slot:number;vector:Float32Array}[],prepared?:number[][]) {
     if (!db.isTransaction || !windows.length || windows.length>32) throw Error('Invalid bucket write');
     remove.run(part.id);
-    for (const {slot,vector} of windows) {
-      for (const [band,[signature]] of projections(vector).entries()) {
+    const projected = prepared ?? projectBatch(windows.map(window => window.vector)).map(row=>row.map(group=>group[0]));
+    for (const [index,{slot}] of windows.entries()) {
+      for (const [band,signature] of projected[index]!.entries()) {
         insert.run(part.id,slot,band,signature,part.document_id,model.id);
       }
     }
@@ -110,8 +137,8 @@ export function openBuckets(db:DatabaseSync) {
     if (small.length<=exactLimit) return small;
     const votes = new Map<string,{key:Key;score:number}>();
     const seen = new Set<number>();
-    for (const view of views.slice(0,3)) {
-      for (const [band,signatures] of projections(view).entries()) {
+    for (const projection of projectBatch(views.slice(0,3))) {
+      for (const [band,signatures] of projection.entries()) {
         for (const [distance,signature] of signatures.entries()) {
           const address = (band<<bits) | signature;
           if (seen.has(address)) continue;

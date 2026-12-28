@@ -891,7 +891,7 @@ export function createChatHttp(ctx: ChatHttpContext, options: { pingMs?: number 
       return true;
     }
 
-    const conversation = /^\/api\/chat\/conversations\/([^/]+)(?:\/(project-history|export-text|update|delete|send|abort|undo|restore-file|compact|continue|html-preview|project-guidance|revoke-session-grants|steer-queue|steer-withdraw|steer-edit|steer-reorder))?$/.exec(pathname);
+    const conversation = /^\/api\/chat\/conversations\/([^/]+)(?:\/(project-history|handoff|export-text|update|delete|send|abort|undo|restore-file|compact|continue|html-preview|project-guidance|revoke-session-grants|steer-queue|steer-withdraw|steer-edit|steer-reorder))?$/.exec(pathname);
     if (!conversation) return false;
     const id = segment(conversation[1] ?? '');
     const action = conversation[2];
@@ -901,6 +901,22 @@ export function createChatHttp(ctx: ChatHttpContext, options: { pingMs?: number 
       const cursor = Number(new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('before'));
       if (!Number.isSafeInteger(cursor) || cursor < 0) fail('无效的历史位置');
       await h.send(await h.call(() => ctx.engine.projectHistory!(id,cursor)));
+      return true;
+    }
+    if(action==='handoff'){
+      if(request.method==='POST'){
+        postOnly();
+        const fields=await body(128*1024);
+        only(fields,['stamp','brief','modelId']);
+        if(!ctx.engine.continueInNew)fail('接续功能不可用');
+        const stamp=str(fields.stamp,'stamp',64,64),brief=str(fields.brief,'brief',24000,1);
+        const modelId=fields.modelId==null?null:str(fields.modelId,'modelId',300,1);
+        await h.send(await h.call(()=>ctx.engine.continueInNew!(id,stamp,brief,modelId)));
+        return true;
+      }
+      get();
+      if(!ctx.engine.handoff)fail('接续功能不可用');
+      await h.send(await h.call(()=>ctx.engine.handoff!(id)));
       return true;
     }
     if (action === 'export-text') {

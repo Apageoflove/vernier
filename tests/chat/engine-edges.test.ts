@@ -431,3 +431,48 @@ test('send rejects critically low disk before persisting input and reports capac
     await close(env);
   }
 });
+
+test('overnight continuation tolerates a first empty search without reusing the previous pause',async t=>{
+  const env=setup(),clock=Date.now;
+  let wait=0;
+  t.mock.method(Date,'now',()=>clock()+wait);
+  try{
+    env.faux.setResponses(Array.from({length:3},()=>fauxAssistantMessage(fauxToolCall('ls',{path:'.'}),{stopReason:'toolUse'})));
+    const {turn}=await env.engine.runToCompletion(env.conversation.id,{text:'inspect',access:'read'});
+    assert.equal(turn.status,'aborted');
+    wait=1619*60_000;
+    env.faux.setResponses([fauxAssistantMessage(fauxToolCall('read',{path:'not-a-file-here'}),{stopReason:'toolUse'}),
+      fauxAssistantMessage('The requested file is missing.')]);
+    const finished=turnEnd(env.bus,turn.id,10000);
+    await env.engine.continue(env.conversation.id,turn.id);
+    const resumed=await finished;
+    assert.equal(resumed.status,'done');
+    assert.ok(blocksOf(resumed,'notice').some(b=>b.id.startsWith('notice:past-pause:')));
+    assert.ok(!blocksOf(resumed,'notice').some(b=>b.id.startsWith('hook:loop:')));
+  }finally{await close(env);}
+});
+
+test('handoff rejects stale previews, starts with ask permission, and keeps background outside the ledger',async()=>{
+  const env=setup();
+  try{
+    const {engine,conversation,faux}=env;
+    faux.setResponses([fauxAssistantMessage('Here is the first answer.')]);
+    await engine.runToCompletion(conversation.id,{text:'Which version?',access:'read'});
+    const previous=engine.handoff!(conversation.id);
+    const initialCount=engine.listConversations().length;
+    engine.updateConversation(conversation.id,{title:'updated'});
+    assert.throws(()=>engine.continueInNew!(conversation.id,previous.stamp,previous.brief,null),/变化/);
+    assert.equal(engine.listConversations().length,initialCount);
+    const latest=engine.handoff!(conversation.id);
+    const next=engine.continueInNew!(conversation.id,latest.stamp,latest.brief,null);
+    assert.equal(next.project,conversation.project);
+    assert.notEqual(next.id,conversation.id);
+    assert.equal(next.permission,'ask');
+    const snapshot=engine.getConversation(next.id);
+    assert.deepEqual(snapshot.turns,[]);
+    assert.ok(snapshot.handoffContext?.includes('Which version?'));
+    assert.ok(!snapshot.handoffContext?.includes(conversation.id));
+    assert.deepEqual(engine.ledger!(next.id,'GET',{}),[]);
+    assert.equal(engine.getConversation(conversation.id).turns.length,1);
+  }finally{await close(env);}
+});

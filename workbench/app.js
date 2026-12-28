@@ -626,6 +626,7 @@
     S.pinned = true;
     renderChat();
     H.sidebar.render();
+    showHandoff(null);
     H.composer.loadDraft(null);
     H.composer.sync();
     H.panels.reset();
@@ -633,6 +634,18 @@
   }
 
   let openRequest = 0;
+  function showHandoff(id,text){
+    const bar=$('carried-context'),control=$('handoff-inspect');
+    if(!bar||!control)return;
+    bar.hidden=!text||id!==S.currentId;
+    control.onclick=null;
+    if(bar.hidden)return;
+    control.onclick=()=>{
+      if(S.currentId===id)void H.confirm({title:'接续时保存的背景',body:H.h('div',{class:'handoff-preview'},
+        H.h('pre',{class:'handoff-text',text})),ok:'关闭',cancelLabel:null});
+    };
+  }
+
   async function open(id, { turnId } = {}) {
     if (!S.convs.has(id)) return;
     H.automation?.showChat();
@@ -649,6 +662,7 @@
       outline?.sync();
       stream.status('loading', '正在加载…');
       updateHeader();
+      showHandoff(id);
       H.composer.loadDraft(id);
       H.composer.sync();
     }
@@ -658,6 +672,7 @@
       const data = await H.api.conversation(id);
       if (request !== openRequest || S.currentId !== id || !S.convs.has(id)) return;
       S.convs.set(id, snapshot(data.conversation,before));
+      showHandoff(id,data.handoffContext);
       headerProject = undefined;
       S.turns = data.turns || [];
       S.branchOptions = { id, versions: data.versions ?? [] };

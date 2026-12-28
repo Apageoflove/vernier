@@ -64,3 +64,17 @@
 .knowledge-row, .knowledge-document-detail:not(:empty) { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px; background: var(--surface-1); }
 .knowledge-row > span { margin-inline-start: 8px; }
 .knowledge-markdown { width: 100%; resize: vertical; }
+
+.session-apps {margin:20px 0;display:grid;gap:10px}
+.session-apps header {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.session-apps small {display:block;color:var(--fg-subtle);font-size:var(--fs-xs);line-height:1.65}
+.session-launchers {display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr))}
+.session-launchers button {display:flex;text-align:left;align-items:center;gap:13px;min-width:0;border:1px solid var(--border);background:var(--panel);color:var(--fg);padding:16px 14px;border-radius:14px;cursor:pointer}
+.session-launchers svg {width:24px;height:24px;flex:none;color:light-dark(#396658,#91cfb6)}
+.session-launchers button:nth-child(2) svg {color:light-dark(#4463a0,#a7bff2)}
+.session-launchers button:nth-child(3) svg {color:light-dark(#986326,#e5c187)}
+.session-launchers button:hover,.session-launchers button[aria-pressed=true] {background:var(--hover);border-color:var(--fg-subtle)}
+.session-sheet {display:grid;gap:10px;min-width:0;border:1px solid var(--border);border-radius:14px;padding:16px}
+.session-line {display:grid;gap:4px;overflow-wrap:anywhere;border-top:1px solid var(--border);padding-top:9px}
+.session-line .link-btn {text-align:left;white-space:normal;overflow-wrap:anywhere}
+.session-line progress {width:100%;height:6px;accent-color:light-dark(#396658,#91cfb6)}

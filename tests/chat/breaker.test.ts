@@ -45,6 +45,7 @@ type BreakerApi = {
   createBreaker: (options: { runtime: string; now?: () => number }) => {
     record: (input: { signature?: string; timedOut?: boolean; freshEvidence?: boolean }) => BreakerState;
     reset: (reason: string) => void;
+    beginUserTurn: () => void;
     snapshot: () => BreakerState;
   };
 };
@@ -391,4 +392,20 @@ test('C1-16 real one-second shell timeout waits the full second and records one 
   } finally {
     try { await env.engine.close(); } finally { env.store.db.close(); }
   }
+});
+
+test('manual continuation after 1619 minutes starts a fresh active interval without forgiving failed attempts',async()=>{
+  const {createBreaker}=await load();
+  let now=10_000;
+  const b=createBreaker({runtime:runtime(),now:()=>now});
+  b.record({freshEvidence:true});
+  b.record({signature:'one'});
+  now+=1619*60_000;
+  assert.equal(b.snapshot().verdict,'refuse');
+  b.beginUserTurn();
+  assert.equal(b.snapshot().verdict,'allow');
+  assert.equal(b.snapshot().counters.sameError,1);
+  assert.equal(b.snapshot().counters.lastEvidenceAt,10_000);
+  now+=15*60_000;
+  assert.equal(b.record({}).verdict,'refuse');
 });

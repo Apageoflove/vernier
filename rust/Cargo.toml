@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/vernier-shell-lex", "crates/vernier-kernel", "crates/vernier-node", "crates/vernier-engine"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Line tables only: keeps panics/backtraces readable while saving a lot of disk in target/.
+[profile.dev]
+debug = "line-tables-only"

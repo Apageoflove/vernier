@@ -1,6 +1,7 @@
 /** Operator-only project browsing and preview. Model tooling never invokes these functions. */
 import {execFile,spawn} from 'node:child_process';
-import {open,opendir,lstat,realpath} from 'node:fs/promises';
+import {open,lstat,realpath} from 'node:fs/promises';
+import {physicalEntries} from '../chat/native-engine.ts';
 import {findGit,gitDirectoryArgs,inWorkZone,isPlatformAbsolute,isWindows,pathApi,samePath,whichSync} from '../platform.ts';
 import {promisify} from 'node:util';
 import {canonicalFile,redact} from '../security/policy.ts';
@@ -38,7 +39,7 @@ export async function listFiles(project:string,path:string,offset=0){
   const t=await target(project,path);
   if(!t.stat.isDirectory()||!Number.isSafeInteger(offset)||offset<0)throw new Error('目录或偏移量无效');
   const entries:Entry[]=[];
-  for await(const item of await opendir(t.file)){
+  for(const item of await physicalEntries(t.file)){
     if(item.isSymbolicLink()||(!item.isDirectory()&&!item.isFile()))continue;
     entries.push({name:item.name,path:[t.rel,item.name].filter(Boolean).join('/'),kind:item.isDirectory()?'folder':'file'});
   }

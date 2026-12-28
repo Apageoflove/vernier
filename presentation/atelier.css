@@ -252,3 +252,47 @@
    & .modal-actions{padding-block:9px;background:var(--card)}
  }
 }
+
+/* Keep status, evidence, and recovery controls separate from the answer. */
+html body #chat .turn .assistant .turn-foot {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding-block:8px;min-width:0}
+html body #chat .turn .assistant .turn-foot .foot-actions {width:auto;flex:0 1 auto;margin-inline-start:auto;gap:6px;align-items:center}
+html body #chat .turn:not(.answer-only) .turn-foot .foot-meta {min-width:0;flex:1 1 22em;display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;overflow-wrap:anywhere;line-height:1.65}
+#chat .turn .acceptance-rule {max-width:100%;min-width:0;font-size:var(--fs-sm)}
+#chat .acceptance-rule summary {cursor:pointer;list-style:revert;color:var(--fg-subtle)}
+#chat .acceptance-rule[open] {flex-basis:100%}
+#chat .acceptance-rule>div {margin-top:6px;padding:10px 14px;border-radius:10px;background:var(--panel);white-space:pre-line;overflow-wrap:anywhere;line-height:1.7}
+html body #chat .turn .assistant .turn-foot .resume-actions button.btn {width:32px;height:32px;padding:0;display:inline-grid;place-items:center;border-radius:50%;background:var(--hover);border:1px solid var(--border);color:var(--fg)}
+html body #chat .turn .assistant .turn-foot .resume-actions button.foot-continue {color:var(--panel);background:var(--fg)}
+html body #chat .turn .assistant .turn-foot .resume-actions button.btn:hover {box-shadow:0 0 0 3px var(--hover);transform:translateY(-1px)}
+#chat .resume-actions svg {width:18px;height:18px}
+#chat .foot-continue svg {fill:currentColor}
+#chat .pause-reason {display:flex;align-items:baseline;gap:12px;margin-block:10px 4px;padding:12px 14px;border-radius:10px;background:light-dark(#fff7e4,#342d21);color:light-dark(#795017,#f1cf93);font-size:var(--fs-sm);overflow-wrap:anywhere}
+#chat .pause-reason strong {flex:none}
+#chat .partial-label {font-size:var(--fs-sm);color:var(--fg-subtle);margin-bottom:6px}
+
+html body #knowledge-view .market-shell.vault-home {display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:18px;max-width:1160px;margin-inline:auto;padding:clamp(18px,4cqi,46px)}
+#knowledge-view .vault-home .market-header {padding-bottom:0;align-items:center}
+#knowledge-view .vault-home .market-header p {font-size:var(--fs-sm);margin:5px 0 0;line-height:1.6}
+.vault-home :is(.vault-navigation,.vault-heading),.vault-navigation nav {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.vault-navigation {grid-column:1/-1;border-bottom:1px solid var(--border);padding-bottom:14px}
+.vault-navigation .field {display:flex;align-items:center;gap:10px;margin:0}
+.vault-navigation .field-label{white-space:nowrap;margin:0}
+.vault-navigation nav .btn {background:transparent;border:none;color:var(--fg-subtle);padding-inline:8px}
+.vault-navigation nav .btn:hover {background:var(--hover);color:var(--fg)}
+html body #knowledge-view .vault-home>section {min-width:0;scroll-margin:18px;overflow-wrap:anywhere;padding:clamp(16px,2.6cqi,28px);border-radius:16px;background:var(--panel);border:1px solid var(--border);box-shadow:none}
+html body #knowledge-view .vault-home>section:focus-visible {outline:2px solid var(--fg-subtle);outline-offset:2px}
+html body #knowledge-view .vault-home .vault-heading h2 {margin:0}
+html body #knowledge-view .vault-home .vault-files form.market-actions {border:0;margin:16px 0 10px;padding:0;display:flex}
+html body #knowledge-view .vault-home form .input {min-width:min(100%,160px);flex:1 1 180px}
+#knowledge-view .vault-home .knowledge-documents {display:grid;gap:9px;margin:14px 0}
+#knowledge-view .vault-home .knowledge-row {display:flex;gap:9px;align-items:flex-start;flex-wrap:wrap;padding:13px 15px;border-radius:11px;border:1px solid var(--border);min-width:0}
+#knowledge-view .vault-home :is(.market-meta,.vault-hint) {font-size:var(--fs-sm);line-height:1.65;color:var(--fg-subtle)}
+#knowledge-view .vault-home .vault-tools {padding-top:16px;border-top:1px solid var(--border);margin-bottom:0}
+#knowledge-view .vault-home :is(.field,.market-actions,.file-picker,.original-picker,.btn,.input) {min-width:0;max-width:100%;overflow-wrap:anywhere}
+#knowledge-view .vault-home .btn {white-space:normal}
+@container (width < 870px){html body #knowledge-view .market-shell.vault-home{grid-template-columns:minmax(0,1fr);gap:14px}}
+
+html body #app #sidebar .sidebar-destination[aria-current=page],
+html body #app #chat-tab[aria-selected=true] {background:var(--studio-tint);color:var(--fg)}
+html body #app #sidebar .sidebar-destination[aria-current=page] [data-ui-label] {color:var(--fg)}
+#knowledge-view .vault-home .knowledge-capture {padding:0;margin-block:8px;background:none}

@@ -1,4 +1,6 @@
 import type { ModelInfo, StepUsage } from './types.ts';
+import { kernelFor } from './native-kernel.ts';
+const nativeKernel = kernelFor('cost');
 
 export type Tariff = NonNullable<ModelInfo['pricing']>;
 export type Load = {
@@ -16,6 +18,28 @@ const micros = (usd:number)=>Math.ceil(usd*1e6);
 /** Forecast only. Input and output are inclusive here, unlike the normalized Pi ledger.
  * Each leg allows one extra retry and one rework pass, which can itself require a retry. */
 export function forecast(legs:readonly ForecastLeg[]) {
+  if (nativeKernel) {
+    const normalized: ForecastLeg[] = [];
+    for (const leg of legs) {
+      const {tariff, load} = leg;
+      if (!tariff || typeof leg.stage !== 'string' || !load
+        || ![tariff.prompt, tariff.completion, tariff.cacheRead ?? 0, tariff.cacheWrite ?? 0, tariff.reasoning ?? 0,
+          load.input, load.read, load.write, load.output, load.reasoning, load.calls, load.retry, load.rework]
+          .every(Number.isFinite)) return null;
+      if (tariff.cacheRead === null || tariff.cacheWrite === null || tariff.reasoning === null) {
+        normalized.push({...leg, tariff: {...tariff,
+          cacheRead: tariff.cacheRead === null ? tariff.prompt : tariff.cacheRead,
+          cacheWrite: tariff.cacheWrite === null ? tariff.prompt : tariff.cacheWrite,
+          reasoning: tariff.reasoning === null ? tariff.completion : tariff.reasoning}});
+      } else normalized.push(leg);
+    }
+    const quote = nativeKernel.forecast(normalized);
+    if (!quote) return null;
+    const [main, handoff, expert, verify, retry, rework] = quote.stages;
+    const [miss, hit, write, output, reasoning] = quote.components;
+    return { expectedMicroUSD: quote.micros, stageUSD: { main, handoff, expert, verify, retry, rework },
+      componentUSD: { miss, hit, write, output, reasoning }, assumed: quote.assumed };
+  }
   const stages = {main:0,handoff:0,expert:0,verify:0,retry:0,rework:0};
   const tokens = {miss:0,hit:0,write:0,output:0,reasoning:0};
   const assumed = new Set<string>();
@@ -45,6 +69,11 @@ export function forecast(legs:readonly ForecastLeg[]) {
 
 /** Only a complete set of gateway receipts in one currency is settlement evidence. */
 export function settlement(steps:readonly StepUsage[], expectedRequests:number) {
+  if (nativeKernel) {
+    if (!Number.isSafeInteger(expectedRequests) || steps.some(step => typeof step.id !== 'string'
+      || typeof step.currency !== 'string' || typeof step.costSource !== 'string' || !Number.isFinite(step.cost))) return null;
+    return nativeKernel.settlement(steps, expectedRequests) ?? null;
+  }
   if(!steps.length||steps.length!==expectedRequests||new Set(steps.map(s=>s.id)).size!==steps.length ||
     steps.some(s=>s.costSource!=='gateway'||s.currency!=='USD'||s.cost===null||!Number.isFinite(s.cost)||s.cost<0))return null;
   const total=steps.reduce((sum,s)=>sum+s.cost!,0);

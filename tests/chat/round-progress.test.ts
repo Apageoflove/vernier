@@ -165,20 +165,24 @@ test('replanReason is undefined before three empty rounds and set from three on'
   assert.match(progress.replanReason()!, /连续三轮重新规划/);
 });
 
-test('an empty round never pauses, but it still counts as an empty round', () => {
+test('answer-only rounds do not count as tool replans, even across long replies', () => {
   const progress = new RoundProgress();
-  // `[].every(...)` is vacuously true, so an empty round is treated as planning-only.
-  for (let i = 0; i < 5; i += 1) assert.equal(progress.finish([]), undefined);
-  // finish() itself stays silent (it requires results.length), but the counter did advance.
-  assert.match(progress.replanReason()!, /连续三轮重新规划/);
+  for (let i=0;i<5;i++) assert.equal(progress.finish([]),undefined);
+  assert.equal(progress.replanReason(),undefined);
+  progress.finish([ok('todo_write','one')]);
+  progress.finish([ok('todo_write','two')]);
+  progress.finish([]);
+  assert.equal(progress.finish([ok('todo_write','three')]),undefined);
 });
 
-test('an empty round does not reset the empty-round counter', () => {
+test('a completed response is not a third replan, but three more actual plans still stop', () => {
   const progress = new RoundProgress();
   progress.finish([ok('todo_write', 'plan 1')]);
   progress.finish([ok('todo_write', 'plan 2')]);
   assert.equal(progress.finish([]), undefined);
-  assert.match(progress.replanReason()!, /连续三轮重新规划/);
+  assert.equal(progress.replanReason(), undefined);
+  for(const plan of ['a','b'])assert.equal(progress.finish([ok('todo_write',plan)]),undefined);
+  assert.match(progress.finish([ok('todo_write','c')])!,/连续三轮重新规划/);
 });
 
 test('a planning round that also errors pauses on the repeated error, not on the replan counter', () => {
@@ -291,4 +295,12 @@ test('E-C1-06 a result without structuredContent keeps the fingerprint it always
   const withEmptyPayload = { ...bare, structuredContent: {} };
   assert.equal(progress.finish([bare]), undefined);
   assert.equal(progress.finish([withEmptyPayload]), undefined, 'an empty structured payload is a different fingerprint from none, as before');
+});
+
+test('explicit Stop requests count rejected prose, ordinary completion does not',()=>{
+  const progress=new RoundProgress();
+  for(let i=0;i<3;i++)progress.blockedReply();
+  assert.match(progress.replanReason()!,/连续三轮/);
+  progress.finish([ok('read','new evidence')]);
+  assert.equal(progress.replanReason(),undefined);
 });
