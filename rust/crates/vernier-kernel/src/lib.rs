@@ -3,8 +3,10 @@
 pub mod alignment;
 pub mod budget;
 pub mod context;
+pub mod continuation;
 pub mod cost;
 pub mod index;
+pub mod memory;
 pub mod routing;
 
 fn safe_count(value: f64) -> bool {

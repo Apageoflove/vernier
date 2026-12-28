@@ -3,6 +3,16 @@ use napi_derive::napi;
 use vernier_kernel::index::{Plan, similarities};
 
 #[napi]
+pub fn memory_buckets(vector: Float32Array) -> Vec<u32> {
+    vernier_kernel::memory::buckets(&vector).into()
+}
+
+#[napi]
+pub fn memory_similarity(query: Float32Array, rows: Vec<Float32Array>) -> f64 {
+    vernier_kernel::memory::similarity(&query, rows.iter().map(|row| &row[..]))
+}
+
+#[napi]
 pub struct SearchIndex(Plan);
 
 #[napi]

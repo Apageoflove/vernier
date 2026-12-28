@@ -12,6 +12,7 @@ use napi_derive::napi;
 use vernier_shell_lex as core;
 pub mod alignment;
 pub mod budget;
+pub mod continuation;
 pub mod cost;
 pub mod index;
 pub mod routing;
