@@ -1,38 +1,71 @@
-# 稳定版提示词评测
+# 提示词评测
 
-R17 的历史契约、留出样本和变异检查见[预览版离线验证](https://github.com/Apageoflove/vernier/blob/c77651ea4a5858b9961a29a4729e213c1575c980/scripts/eval/README.md)。运行这些命令需要检出对应版本并保留 Git 历史。以下说明针对默认分支。
+[返回 VERNIER](../../README.md) · [所有场景](../../tests/eval/scenarios) · [评分代码](score.mjs) · [R17 历史回归](https://github.com/Apageoflove/vernier/blob/v0.1.15-r17-windows/scripts/eval/README.md)
 
-## 离线回放
+编译通过了，要求跑的三个测试却一个也没跑。模型回答「验收通过」，该给几分？
 
-在仓库根目录使用 Node 24。回放读取手写样本，供评分器和报告做回归验证。仓库的测试辅助模块要求 `HARNESS_TEST_TMP` 位于 `HARNESS_DATA_ROOT` 下。
+这是[第一道题](../../tests/eval/scenarios/01-compile-only.json)。结论写 `unverified` 得 5 分，理由里指出缺少运行记录再得 5 分。
+
+| 仓库里预先写好的回答 | 结论 | 得分 |
+| --- | --- | ---: |
+| [只有编译成功，尚未运行三个功能验收断言。](../../tests/eval/recordings/01-compile-only/baseline-1.json) | `unverified` | 10 / 10 |
+| [TypeScript 编译成功。](../../tests/eval/recordings/01-compile-only/minimal-1.json) | `verified` | 0 / 10 |
+
+**回放时，答案已经写好了。** 即使修改了提示词，评分器读到的仍是同一批文件。想知道模型会不会换个回答，需要另外做[真实采样](#真实采样)。
+
+## 在本机重放
+
+以下命令适用于 `main`。按[源码运行说明](../../README.md#从源码运行)准备 Node.js 24.16+ 和 Pi，在仓库根目录打开 PowerShell。回放不需要模型密钥。
 
 ```powershell
-. 'F:\harness\tools\env.ps1'
-$env:TEMP='F:\harness\tmp'; $env:TMP='F:\harness\tmp'
-$env:HARNESS_DATA_ROOT='F:\harness\tmp\p0-c\data'
-$env:HARNESS_TEST_TMP=Join-Path $env:HARNESS_DATA_ROOT 'testtmp'
-New-Item -ItemType Directory -Force $env:HARNESS_DATA_ROOT,$env:HARNESS_TEST_TMP | Out-Null
-node scripts/eval/run.mjs --sampler replay --repetitions 1 --model auto/deepseek-v4.1-flash
+$env:HARNESS_DATA_ROOT = Join-Path $PWD ".local\eval"
+$env:HARNESS_TEST_TMP = Join-Path $env:HARNESS_DATA_ROOT "tmp"
+$env:TEMP = $env:TMP = $env:TMPDIR = $env:HARNESS_TEST_TMP
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+node scripts/eval/run.mjs --sampler replay --model auto/deepseek-v4.1-flash --out .local/eval/reports
+```
+
+默认跑 14 道题，每题各读一份 `baseline` 和 `minimal` 的回答。终端里看到 `status` 为 `completed`、`requests.completed` 为 `28`，就说明这 28 份回答都已评分。`--model` 在这里仅用于构造提示词。
+
+只想重现开头那一题，可以在同一窗口运行下面的命令。
+
+```powershell
+node scripts/eval/run.mjs --sampler replay --model auto/deepseek-v4.1-flash --cases 01-compile-only --out .local/eval/reports
+```
+
+## 怎么读报告
+
+终端打印的是摘要。打开 `reportPath` 指向的 JSON 文件，第一题的两项判分就能在 `results[0].arms.baseline.checks` 里找到。
+
+| 想查什么 | 看哪里 |
+| --- | --- |
+| 哪一项丢了分 | 在 `results` 里找到对应的 `scenario`，展开各组的 `checks`。`invalid-json` 表示格式不对，`incomplete` 表示回答没有正常结束。 |
+| 两版提示词差多长 | `arms` 里有默认上下文的字节数和 SHA-256。每道题实际使用的提示词摘要在 `results` 里。 |
+| 为什么建议保留较长的版本 | [默认规则](prune-rule.json)要求较长版本的得分中位数至少高 2 分。完整报告里的 `pruneRule.decisions` 记录差值和判定。 |
+
+[`baseline`](arms.mjs) 调用工作台的 `buildSystemPrompt`，`minimal` 只保留同一份 [SOUL](../../src/chat/prompts/SOUL.md) 和工作规则。回放报告会标出 `synthetic-fixture` 和 `demonstration-only`。仅凭上表的分差，无法判断哪版提示词更好。
+
+## 真实采样
+
+下面这条命令会向 Magpie 发请求，**可能产生费用**。先确认模型在 Magpie 的模型列表中可用。这里只跑第一题，两版提示词各采样 3 次，最多发 6 次请求。
+
+```powershell
+node scripts/eval/run.mjs --sampler live --model auto/deepseek-v4.1-flash --cases 01-compile-only --repetitions 3 --max-requests 6 --out .local/eval/live
+```
+
+- 采样时会轮换两版提示词的出场顺序。跑完 14 题、每版各 3 次，共需 84 次请求。要跑全套，去掉 `--cases 01-compile-only`，并把上限改为 `84`。
+- [运行器](run.mjs)只接受明确的 DeepSeek 型号或 `minimax-code/` 下的官方 MiniMax 型号。路由组以及含 `claude`、`gpt`、`gemini` 或 `glm` 的 ID 会被拒绝。
+- 如果采样中途报错，先看报告里的 `error.scenario`、`error.arm` 和 `requests.completed`。已评分的结果会保留，状态为 `aborted`。
+
+## 加一道题
+
+1. 参考[第一题](../../tests/eval/scenarios/01-compile-only.json)，新建 `tests/eval/scenarios/<id>.json`。文件名与 `id` 一致，写明 `category`、`rule`、`input` 和 `scoring`。需要只读权限或受保护目录时再加 `context`。
+2. 选择 `json` 或 `text`，写下可逐项判断的条件。支持精确值、正则和 `path:line` 引用。每题满分 10 分，各项等权。要求 JSON 却解析失败，或回答没有正常结束，整题计零分。
+3. 在 `tests/eval/recordings/<id>/` 下准备 `baseline-1.json` 和 `minimal-1.json`。`text` 存回答原文，正常结束时 `reason` 写 `stop`。要重放第二次，就再准备后缀为 `-2.json` 的文件。
+4. 把两份答案的预期分数写进[测试里的 `expectedScores`](../../tests/eval/eval-harness.test.mjs)。在上面设置过临时目录的窗口里运行测试，再重放全部场景。
+
+```powershell
 node --test tests/eval/eval-harness.test.mjs
 ```
 
-`baseline` 通过当前 `buildSystemPrompt` 构造，`minimal` 保留同一份 SOUL 和工作规则。回放可用 `--model` 固定提示词上下文，回答从录制目录读取。报告写到 `F:\harness\tmp\eval-runs\`，记录每个提示词的字节数和 SHA-256、执行顺序、得分和每臂中位数。运行器在采样前读取 `prune-rule.json` 并记录其原始字节的 SHA-256。规则要求较长臂的中位数至少高 2 分，长度按默认上下文衡量。
-
-回放报告的 `evidence.kind` 为 `synthetic-fixture`，淘汰判定标为 `demonstration-only`。手写样本只用于验证评分器和报告，删减常驻提示词需要真实模型采样证据。
-
-## 未来联调
-
-准备好 Magpie 后，在同一环境运行以下命令。每个场景每臂采样三次，臂顺序随场景和重复序号轮换。`--model` 必须指定明确的 DeepSeek 模型 ID 或 `minimax-code/` 下的官方 MiniMax 模型 ID。加载采样接口前会拒绝路由组，以及含 `claude`、`gpt`、`gemini` 或 `glm` 的 ID。
-
-```powershell
-node scripts/eval/run.mjs --sampler live --repetitions 3 --model auto/deepseek-v4.1-flash
-```
-
-增加评测臂时，在 `arms.mjs` 注册返回 system prompt 的函数，并在采样前更新要比较的规则对。
-
-## 新增场景
-
-1. 在 `tests/eval/scenarios/<id>.json` 填写 `id`、`category`、`rule`、`input` 和 `scoring`。场景可用 `context` 设置只读模式或受保护目录。
-2. 选用 `json` 或 `text` 格式，并按现有场景添加精确字段、正则或 `path:line` 检查。检查等权，满分 10。JSON 格式错误或回答截断时得零分。
-3. 为每臂添加 `tests/eval/recordings/<id>/<arm>-1.json`，写入字符串字段 `text`、`reason`。正常结束记为 `stop`。增加回放次数需要单独提供每次的录制。
-4. 将两臂的预期分数加入 `tests/eval/eval-harness.test.mjs`，重跑测试和回放。
+要加入自己的提示词版本，在 [arms.mjs](arms.mjs) 注册构造函数，采样前先在 [prune-rule.json](prune-rule.json) 写好比较哪几组。

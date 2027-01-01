@@ -1,35 +1,95 @@
-# 本地 UI 辅助
+# 本地页面与窗口辅助
 
-`panel.py` 是用户在图形会话中直接启动的授权面板。每次随机分配 IPv4 回环端口和 Bearer 令牌，允许 1–10 分钟访问。关闭窗口、停止或到期后必须重新启动。浏览器和桌面分别启动，计时与目标均由面板掌管。
+[返回 VERNIER](../../../README.md) · [打开样页源码](demo.html) · [运行测试](#运行测试)
 
-## 工作台入口
+在 `main` 分支的工作台里，点左侧的 **Modules** 打开插件市场。R17 中文界面里，这个按钮叫 **插件**。想看一份 HTML 草稿，搜 **本地页面辅助**。想读写记事本里的文字，搜 **选定窗口辅助**。每张卡片单独授权，关掉对应的面板就能停止。
 
-打开 **设置 → 插件市场 → 本地页面辅助 → 信任并安装**，再展开卡片，点击 **授权本地样页 5 分钟** 或 **选择本地 HTML 授权**。点击 **读取授权页面** 可经 MCP host 读取页面；**发现授权工具** 列出可用工具。**撤销本次授权** 会关闭面板服务，旧连接随即失效。已有主会话时授权绑定到当前会话；空白工作台的授权仅用于工作台操作。桌面入口位于同一市场的 **选定窗口辅助** 卡片。
+第一次用，建议拿随附的样页试一遍。它只有一个标题输入框和一个复选框，不需要账号。
 
-授权凭证经子进程匿名管道传入宿主内存。工作台接收授权版本号与工具结果。插件持久化目录只保存安装、启停状态及其版本。本机 Python 需安装下述运行依赖；`HARNESS_LOCAL_UI_CHROMIUM` 可指定已安装的 headless shell。
+## 试读本地样页
 
-`--page` 可指定用户选定的单文件 HTML（最大 2 MB）。建议使用 Playwright 配套的 Chromium headless shell。独立临时配置随进程关闭，内存中模拟文档响应，禁用页面脚本、子资源网络、表单提交和 Service Worker。支持按角色及标签填写、点击、读取无障碍树、返回视口 JPEG。组件无遥测上报接口，启动时关闭后台网络，并将浏览器网络代理指向不可用的回环端口。页面预览仅适用于独立静态文档。
+本机需要带 Tk 的 Python 3、Python 版 Playwright 和 Chromium。工作台找不到它们时，可在启动前用 `HARNESS_PYTHON` 指定 Python 解释器，用 `HARNESS_LOCAL_UI_CHROMIUM` 指定 Chromium headless shell 的可执行文件。
 
-桌面用户将文本编辑器置于前台，在 Linux X11 按 **Ctrl+Alt+8**，在 Windows 按 **Ctrl+Alt+F8** 选定，面板显示其标题。每次读文档或插入文本都复查目标，文档标题或焦点变更后需要重新确认。Windows 支持系统记事本中唯一可见且可编辑的多行普通文本控件。标题、进程身份、控件、顶层窗口和前台条件共同约束操作。Trutina 主窗口、审批窗口、终端和 UAC 均不在可选范围。按 **Ctrl+Alt+Esc** 结束桌面授权，或点击面板停止按钮。快捷键注册失败会阻止服务启动。
+1. 展开 **本地页面辅助**，点 **信任并安装**。卡片显示「已启用」后，点 **授权本地样页 5 分钟**，保持弹出的面板打开。
+2. 点 **发现授权工具**，列表里应能看到 `page_screenshot`。再点 **读取授权页面**，在返回的内容里找 `Title` 和 `Reviewed`。
+3. 点 **查看授权页面截图**，对照一下输入框和复选框的位置。
+4. 点 **撤销本次授权**。截图会从卡片里消失，旧连接也会失效。想再试一次，重新授权即可。
 
-## Linux 入口和运行依赖
+换成自己的文件时，点 **选择本地 HTML 授权**。只接受单个 `.html` 或 `.htm` 文件，最大 2,000,000 字节。页面在临时浏览器里打开，脚本、外部资源、Service Worker 和表单提交均被禁用。如果打开后只剩空白，先检查正文是否依赖 JavaScript。
 
-Linux 同样可运行 `python3 -B panel.py --page demo.html --chromium /path/to/chrome-headless-shell`。图形面板需要 Tk。`python3 -B panel.py --desktop` 需要 X11、EWMH、AT-SPI、系统 `python3-pyatspi` 和 `python3-xlib`，目标为 `/usr/bin/gedit` 或 `/usr/bin/mousepad` 中获得焦点的多行可编辑文本。Wayland 原生桌面尚未接入。
+### 填写成功，表单发出去了吗？
 
-使用环境已安装的 Python/Tk、Playwright（Apache-2.0）、Windows pywin32（PSF/BSD 类许可）与 psutil（BSD-3-Clause）。Linux 桌面通过系统的 pyatspi 与 python-xlib（LGPL 系列）访问系统服务。没有随插件复制第三方二进制。Windows 本机验证版本为 Playwright 1.58.0、pywin32 308、psutil 5.9.0。
+没有。`page_fill` 改的是临时页面里的值，不会写回原文件。`page_click` 可以勾选 `Reviewed`，遇到原生提交按钮会拦住这次点击。
 
-## 宿主集成
+| 操作 | 返回的 `status` | `submission` |
+| --- | --- | --- |
+| 填写草稿 | `draft_filled` | `not_started` |
+| 点击普通控件 | `control_clicked` | `not_started` |
+| 点击表单提交控件 | `submission_blocked` | `not_started` |
+| 执行时出错 | `action_failed` | `unconfirmed` |
 
-内置 catalog 加载 `catalog-entries.ts` 的 browser、computer 卡片。市场服务通过 `sessions.ts` 管理子进程和会话授权，通过现有 `McpHost.run` 执行发现、预览及已审批的聊天工具调用。停止、到期或面板关闭会终止该授权。卸载或停用插件会清除该插件的面板。桌面安装包现有资源规则覆盖此目录及工作台界面。
+这两个工具都把 JSON 写在 MCP 响应的 `content[0].text` 里。最后两种情况还会返回 `isError: true`。遇到超时，先重读页面确认当前状态，尤其别把刚勾上的复选框又点回去。
 
-## 操作回执
+## 选定一个编辑器窗口
 
-`page_fill`、`page_click` 返回的 MCP 文本内容是 JSON。`draft_filled` 表示页面内已填写草稿，`control_clicked` 表示普通控件已点击，两者的 `submission` 均为 `not_started`。点击原生表单提交控件返回 `isError: true`、`submission_blocked` 和 `not_started`。操作执行异常返回 `isError: true`、`action_failed` 和 `unconfirmed`。当前隔离页面没有发起提交或确认服务收件的能力。
+桌面操作会改动编辑器里的文字。第一次请新建一份空白文档。安装 **选定窗口辅助** 后，点 **打开窗口授权面板**，把光标放进编辑区，再按对应的快捷键。
 
-`smoke-browser.py` 生成本地表单，经真实面板和 MCP host 核对四种回执、填写后的快照和勾选状态，并断言独立回环接收器的 POST 计数为零。
+| 系统 | 支持的窗口 | 选定窗口 |
+| --- | --- | --- |
+| Windows | 系统记事本，窗口里只有一个可见、可编辑的多行文本控件 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F8</kbd> |
+| Linux X11 | gedit 或 Mousepad 的多行编辑区 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>8</kbd> |
 
-## 最小回归
+**看一眼面板上的窗口标题。** 每次读取或插入文字前，插件都会重新检查目标。切换窗口、另存为或标题变化后，如果操作被拒绝，请回到编辑器重新选定。终端、系统提权提示和工作台的审批窗口都不能选。
 
-Windows 在上述环境运行 `python -B smoke-browser.py --chromium <headless-shell绝对路径>` 和 `python -B smoke-windows.py`。浏览器测试使用真实授权面板、现有 MCP host 以及随附的无账号 HTML。Windows 原生测试仅创建并销毁自己的两个窗口，注入模拟前台与系统记事本路径，真实执行文本控件读写、注册系统热键、向自己的热键窗口投递停止消息并测试到期。物理按键和真实用户记事本未验收。Linux 的源码已做语法检查，尚待在图形会话复跑浏览器用例并人工验收 X11 窗口选择、停止和撤销。
+要立即停止，按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Esc</kbd>，也可以点面板上的 **立即停止**。系统快捷键被占用时，桌面服务不会启动。
 
-在项目根目录加载 `F:\harness\tools\env.ps1` 并将 `HARNESS_LOCAL_UI_CHROMIUM` 指向测试用 headless shell，运行 `node tests/plugins/local-ui-live.mjs`。Windows 实测经过工作台设置和插件市场，验证两个入口、样页快照、撤销后旧端点与旧版本拒绝访问，并检查实际面板令牌没有出现在浏览器 DOM、存储、控制台、市场 API 响应及测试运行目录。模型目录、聊天会话列表和事件源使用离线替身。桌面卡片实测至工具发现与撤销，真实用户窗口和账号未参与。Linux X11 图形验收仍待复跑。
+<details>
+<summary><strong>系统依赖与单独启动面板</strong></summary>
+
+- **Windows**　窗口操作依赖 pywin32 和 psutil。此前在 Windows 上验证过的版本为 Playwright 1.58.0、pywin32 308、psutil 5.9.0。
+- **Linux**　图形面板需要 Tk。选定窗口还需要 X11、EWMH、AT-SPI、`python3-pyatspi` 和 `python3-xlib`。只识别 `/usr/bin/gedit` 和 `/usr/bin/mousepad`，暂不支持原生 Wayland 桌面。
+
+在图形会话里进入本目录，运行下面任意一条命令即可。Linux 上可将 `python` 换成 `python3`。要指定浏览器，请在第一条命令后追加 `--chromium` 和可执行文件的完整路径。
+
+```sh
+python -B panel.py --page demo.html --minutes 5
+python -B panel.py --desktop
+```
+
+单独启动适合检查面板和依赖。要在工作台里调用工具，请从插件卡片授权。
+
+</details>
+
+<details>
+<summary><strong>哪段代码控制授权？</strong></summary>
+
+[catalog-entries.ts](catalog-entries.ts) 注册两张卡片。[sessions.ts](sessions.ts) 启动 [Python 面板](panel.py)，通过匿名管道接收本次连接信息。每个面板使用随机的 IPv4 回环端口和临时 Bearer 令牌，有效期为 1 到 10 分钟。工作台界面只拿到授权版本号和工具结果。
+
+已有主会话时，授权只对当前会话有效。从空白工作台发起的授权只能在工作台使用。关闭面板、到期、停用或卸载插件都会结束相应授权。要查工具调用和返回值，见 [MCP 宿主](../../chat/mcp-host.ts)、[消息处理](transport.py)和[页面操作](local_page.py)。
+
+</details>
+
+## 运行测试
+
+以下命令从仓库根目录运行。先按[源码说明](../../../README.md#从源码运行)准备 Node.js 和 Pi，并将 `HARNESS_LOCAL_UI_CHROMIUM` 设为本机 headless shell 的完整路径。
+
+**检查页面和 Windows 窗口。** 在 PowerShell 中执行。窗口测试会短暂打开两个测试窗口，只适用于 Windows。
+
+```powershell
+$env:HARNESS_DATA_ROOT = Join-Path $PWD ".local\ui-tests"
+$env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $env:HARNESS_DATA_ROOT "tmp"
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+python -B src/plugins/local-ui/smoke-browser.py --chromium "$env:HARNESS_LOCAL_UI_CHROMIUM"
+python -B src/plugins/local-ui/smoke-windows.py
+```
+
+- [页面测试](smoke-browser.py)会新建带提交按钮的临时表单，检查上表四种结果。最后应看到 `receiver POST count = 0`。
+- [窗口测试](smoke-windows.py)在自己的窗口中读写文字，模拟前台窗口和记事本路径。真实记事本、物理按键和 Linux X11 窗口选择仍需在对应桌面上手动验证。
+
+### 检查工作台里的两个入口
+
+[local-ui-live.mjs](../../../tests/plugins/local-ui-live.mjs) 还沿用旧界面里的「设置 → 插件市场」，直接运行会在隐藏的标题处超时。手动复查时从左侧 **Modules** 进入即可。
+
+如果要在本地适配这份测试，改动集中在两处。打开市场时点 `#btn-plugins`。安装后等卡片显示「已启用」，只有卡片处于折叠状态时才点标题。随后检查样页截图、撤销后的旧连接和授权令牌。窗口辅助只测到工具发现和撤销。
+
+这份测试另需 Node 版 Playwright。`HARNESS_PLAYWRIGHT_ROOT` 应指向 `playwright/` 的上级目录，`playwright/node_modules/` 下要有 `@playwright/test` 和 `playwright`。调整入口后，在上面的 PowerShell 窗口运行 `node tests/plugins/local-ui-live.mjs`。
